@@ -20,7 +20,7 @@ Toàn bộ là phân tích tĩnh. **Chưa có gì được flash hay thử trên
 
 1. **Không sửa file gốc của hãng.** Copy ra nơi khác, patch bản copy, giữ bản gốc để diff. Đối chiếu hash ở mục 2 trước khi bắt đầu. Với dump riêng, lưu SHA-256 riêng, kiểm tra lại bố cục và từng bản sao trước khi áp dụng offset.
 2. **Không flash khi người dùng chưa yêu cầu rõ ràng.** Flash sai có thể làm máy không khởi động được.
-3. **Phải có đường cứu trước khi flash bản mod:** dump SPI 32 MiB của chính máy đó (đọc hai lần, hash phải trùng), dump EC, và có programmer ngoài. Giữ riêng hai lần đọc EC, so kích thước và hash. Xác minh programmer hỗ trợ đúng chip, điện áp và cách phục hồi từng loại. Dump có thể chứa NVRAM, SMBIOS và serial riêng **[I]**. Giữ kín. Hash trùng chưa loại trừ hai lần đọc sai giống nhau. Dump EC của máy đang chạy tốt **có thể khác file hãng** ở các vùng EC tự ghi (mục 5.8). Không kết luận dump hỏng chỉ vì khác hash file hãng.
+3. **Phải có đường cứu trước khi flash bản mod:** dump SPI 32 MiB của chính máy đó (đọc hai lần, hash phải trùng), dump EC, và có programmer ngoài. Giữ riêng hai lần đọc EC, so kích thước và hash. Xác minh programmer hỗ trợ đúng chip, điện áp và cách phục hồi từng loại. Dump có thể chứa NVRAM, SMBIOS và serial riêng **[I]**. Giữ kín. Hash trùng chưa loại trừ hai lần đọc sai giống nhau. Dump EC của máy đang chạy tốt **có thể khác file hãng** ở các vùng EC tự ghi (mục 5.8). Không kết luận dump hỏng chỉ vì khác hash file hãng. Script và cách đánh giá dump ở mục 3.
 4. **Đúng bản RAM.** Hãng cảnh báo flash nhầm bản 16G/32G/64G thì máy không khởi động được.
 5. **Patch BIOS phải sửa đủ mọi bản sao** (mục 4.2) và tính lại checksum. Sửa một bản sao là lỗi.
 6. **Mỗi patch phải có:** offset, byte cũ, byte mới, lý do, mức tin cậy. Ghi rõ bản RAM, SHA-256 đầu vào và đầu ra. Script phải kiểm tra kích thước, hash và toàn bộ byte cũ trước khi tạo file mới. Dừng nếu sai hoặc đích đã tồn tại.
@@ -106,7 +106,37 @@ Hành vi của `ifu.efi`, đọc từ mã decompile:
 - Không thấy kiểm tra chữ ký hay model trong routine flash 0x43D0 **[V]**. Parser ở `0x4CE0` chỉ so tham số khác 0 với kích thước làm tròn lên KiB. Script truyền `0` nên bỏ phép so này **[V]**. Kiểm tra độc lập đúng 131072 byte và đúng hash.
 - **Verify lỗi thì không thử lại.** Khi kiểm tra xóa hoặc kiểm tra ghi sai, `0x43D0` gửi `FE` (hoặc `FC` nếu có `/j`) rồi thoát **[V]**. EC rời chế độ flash với ảnh ghi dở, và có thể không chạy lại được **[I]**. Phải có cách nạp ngoài trước khi flash, kể cả với file gốc.
 - `ifu` đọc mã chip. Với ID `8631h`, `8632h`, `8638h`, nó tự gửi `DE` nếu không có `/e`, hoặc `DD` nếu có **[V]**. `DE` đổi `0x009F` từ `4Fh` sang `0Fh`, tức đổi vùng flash đích **[I]**. ID của AS01: **[U]**. Giữ nguyên script hãng, không thêm bớt cờ.
-- **`/S` cũng đưa EC vào chế độ flash.** Nhánh lưu ở `0x4CE0` mở `ITEFW.bin` bằng `wb+` (ghi đè), gửi `DC`, vẫn đi tiếp nếu sai ACK, gọi `0x422C` rồi gửi `FE` hoặc `FC` **[V]**. Số khối 32 KiB tính bằng chia nguyên tham số dương cho 32. `/S 128` tương ứng 4 khối theo mã. Khả năng đọc đủ và trở lại bình thường trên AS01 **[U]**. Không coi đây là thao tác đọc thụ động hay đường cứu đã xác nhận.
+- **`/S` đọc flash EC ra file nhưng vẫn đưa EC vào chế độ flash.** Nhánh lưu ở `0x4CE0` mở `ITEFW.bin` bằng `wb+` (ghi đè), gửi `DC`, vẫn đi tiếp nếu sai ACK, gọi `0x2C74` (đọc ID) và `0x422C` (đọc dữ liệu), rồi gửi `FE`, hoặc `FC` nếu có `/j` **[V]**.
+  - Opcode SPI trên nhánh này chỉ gồm `9F`, `AB` (chỉ khi byte ID đầu bằng 0), `04`, `05` và `0B` (Fast Read từ địa chỉ 0). Không có `06`, opcode xóa hay ghi **[V]**.
+  - Số khối 32 KiB bằng tham số chia 32, nên `/S 128` đọc 131072 byte **[V]**. "Save OK!" được in mà không xét kết quả ghi file **[V]**.
+  - `FE`/`FC` được gửi trước lệnh gọi `0x5AFE → 0x9F4C` ở cuối chương trình **[V]**. `0x9F4C` có vẻ là bước đóng file, nên thiếu `/j` thì EC reset trước và file có thể bị cụt **[I]**.
+  - `/k` bỏ lệnh `AE` gửi tới port `64h` **[V]**.
+  - Tham số đầu là tên file thay vì `/S` thì chương trình đi vào nhánh **flash**. Không để ảnh EC trên USB dùng để dump.
+  - Khả năng đọc đủ và trở lại bình thường trên AS01: **[U]**, chưa ai chạy.
+
+### Dump từ máy thật
+
+Chỉ chạy khi người dùng yêu cầu. **Chưa script nào được chạy trên phần cứng thật.** Lưu dump ngoài repo.
+
+| Script | Chạy ở đâu | Tác dụng |
+|---|---|---|
+| [dump_bios_windows.bat](tools/dump_bios_windows.bat) | Slide, Windows, quyền admin | AFU `/O`, đọc BIOS hai lần. Cần `AFUWINx64.exe` và `amigendrv64.sys` cùng thư mục, hoặc bố cục repo |
+| [dump_bios_linux.sh](tools/dump_bios_linux.sh) `spi [chip]` | PC khác có CH341A | đọc chip SPI hai lần, hai lần phải trùng |
+| `dump_bios_linux.sh info` | Slide, Linux | DMI, ACPI, biến UEFI, 256 byte EC RAM. Không dump BIOS |
+| `dump_bios_linux.sh compare A B` | máy bất kỳ | so hai dump BIOS. Vẫn trả mã 0 khi có dòng `OUTSIDE NVRAM` |
+| [dump_ec.nsh](tools/dump_ec.nsh) | Slide, UEFI Shell | `mm 66 DD` hai lần như script hãng, rồi `ifu /S 128 /j /k`. Mỗi lần chạy đọc một lần: `ec1.bin`, rồi `ec2.bin` |
+
+- `/O` có mô tả "Save current ROM image to file" trong chuỗi của AFU **[V]**. Khả năng đọc đủ 32 MiB trên máy: **[U]**.
+- Hai lần đọc AFU chỉ nên lệch trong `[0xC1000, 0x121000)` và `[0x19B0000, 0x1A00000)` **[I]**. Hai lần đọc bằng programmer khi máy tắt phải giống hệt.
+- Không dùng `flashrom -p internal`: hỗ trợ Phoenix chưa xác minh, và nó có thể dò cổng EC.
+- **USB dump EC** (FAT32) chỉ chứa `EFI/BOOT/BootX64.efi`, `ifu.efi` và `dump_ec.nsh`. Không copy `Startup.nsh`, `FEC64.NSH` hay file `.bin`. Boot USB, gõ `fs0:` (hoặc đúng ổ USB), rồi `dump_ec`.
+- Dump BIOS trước khi dump EC. Trong lúc đọc, EC tắt ngắt và dừng vòng lặp chính (`0x0661`, `0x801B`) **[V]**, nên điều khiển quạt và sạc không được cập nhật. Các vòng chờ của `ifu` không có timeout **[V]**. Nếu treo, giữ nút nguồn; nội dung flash nhiều khả năng còn nguyên **[I]**. Gặp "EC ACK Fail" thì bỏ kết quả và không thử lại.
+- Dump EC đạt khi: đúng 131072 byte, hai lần đọc trùng SHA-256, và với EC `00 1B 01` thì lệnh sau không in gì. Lệnh bỏ qua `0x4D` và `0x1B000–0x1FFFF` (mục 5.8). In nhiều dòng nghĩa là khác phiên bản hoặc đọc sai vùng.
+
+```sh
+cmp -l ec/ITE_Eii_00_AS01_A_V02001B.T6.bin ec1.bin |
+  awk '{o=$1-1; if (o!=77 && o<110592) printf "DIFF %05X\n", o}'
+```
 
 ---
 
@@ -304,12 +334,14 @@ Lệnh qua port 66h ở chế độ thường. Tại `0x088A` dispatcher gọi `
 | 86 / 87 | bật / tắt ACPI mode (0x00D0 bit 7) |
 | A1 | đọc TESR (ECRAM 0x22) |
 | E1 / E2 | bật / tắt ECRAM 0xF9 bit 0 |
-| **DC** | **vào chế độ flash. Không gửi khi thử nghiệm** |
-| DD / DE | đặt XDATA 0x9F = 4F / 0F (dùng quanh lúc flash) |
+| **DC** | **vào chế độ flash. Không tự gửi.** Ngoại lệ duy nhất là `dump_ec.nsh` (mục 3), khi người dùng yêu cầu |
+| DD / DE | đặt XDATA 0x9F = 4F / 0F (dùng quanh lúc flash). Khởi động thường đặt sẵn `4F` (`0x294E → 0x8C86`, R7 = 0) **[V]** |
 | F0 | ghi FFh vào XDATA 0x00FC tại 0x0901, mục đích **[U]** |
 | **FC rồi FD** | `FC` đặt cờ, `FD` khi cờ bật dẫn đến vòng lặp tại 0xDC66 **[V]**, reset EC **[I]** |
 
-**Sau `DC` bảng trên không còn áp dụng.** `0x8A74` gọi `0x800C`, ghi ACK `33h` tại `0x8018–0x801A`. Trong vòng này, `FC` dẫn về main `0x0400`, `FE` dẫn tới nhánh kết thúc bằng vòng chờ tại `0x8124` **[V]**. Không thử các lệnh này trên máy.
+**Sau `DC` bảng trên không còn áp dụng.** `0x8A74` gọi `0x800C`, ghi ACK `33h` tại `0x8018–0x801A`. Trong vòng này, `FC` dẫn về main `0x0400`, `FE` ghi các thanh ghi `0x1F01/0x1F06/0x1F07` rồi dừng ở vòng chờ tại `0x8124` **[V]**, có vẻ để watchdog reset EC **[I]**. Không tự gửi các lệnh này.
+
+Vòng `0x801B` là cầu nối SPI thô qua `0x103B–0x103F` **[V]**: `01` kết thúc giao dịch và nạp vùng flash từ XDATA `0x9F`, `02` bắt đầu giao dịch, `02` và `03` đều gửi byte kế tiếp ra flash, `04` đọc một byte, `05` xóa `0x103D/0x103E` về 0. **EC không lọc opcode**, nên phần mềm trên host quyết định đó là đọc hay xóa. `FC` đặt `0x0045 = 33h`; `0x9000` thấy giá trị này thì đi nhánh khởi động ấm `0x045C`, không xóa XDATA **[V]**.
 
 **Có đường vào chế độ flash thứ hai [V].** EC nhận lệnh từ một kênh host khác qua thanh ghi `0x1510/0x1511/0x1514` (hàm `0xFB0B`). Lệnh `DC` trên kênh này gọi `0xDDBC`: trả `33h` rồi chạy vòng lặp flash riêng, cũng có `FC` về `0x0400` và `FE` kết thúc bằng vòng chờ. Cổng host tương ứng có vẻ là `68h/6Ch`, cặp mặc định của kênh PM thứ hai trên chip ITE **[I]**. Không gửi byte thử nào tới hai cổng này.
 
@@ -543,7 +575,7 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 ## 8. Phục hồi
 
 - **BIOS hỏng:** nạp lại dump gốc vào chip SPI 32 MiB bằng programmer ngoài. Cấu trúc slot A/B có thể tự cứu một số lỗi PSP/AGESA **[I]**, nhưng không bao gồm FV chính (mục 4.2). Không trông vào nó.
-- **EC hỏng.** Không tìm thấy nguyên ảnh EC 131072 byte hoặc chuỗi `ITE EC-V` trong ba ROM hay 3228 file `body.bin` trên mỗi ROM sau `UEFIExtract all` **[V]**. Phép tìm không loại trừ ảnh khác phiên bản, bị chia nhỏ hoặc chưa giải nén. Không dựa vào flash BIOS để cứu EC. EC có vẻ dùng flash bên trong chip (header của `FEC64.NSH` ghi "eFlash") **[I]**, nên programmer SPI thông thường có thể không cứu được. Cách nạp ngoài cho EC trên board này: **[U]**. **Tìm ra cách này trước khi flash EC mod đầu tiên.**
+- **EC hỏng.** Không tìm thấy nguyên ảnh EC 131072 byte hoặc chuỗi `ITE EC-V` trong ba ROM hay 3228 file `body.bin` trên mỗi ROM sau `UEFIExtract all` **[V]**. Phép tìm không loại trừ ảnh khác phiên bản, bị chia nhỏ hoặc chưa giải nén. Không dựa vào flash BIOS để cứu EC. EC có vẻ dùng flash bên trong chip (header của `FEC64.NSH` ghi "eFlash") **[I]**, nên programmer SPI thông thường có thể không cứu được. Cách nạp ngoài cho EC trên board này: **[U]**. Dump EC hay file hãng đều không cứu được EC chết nếu thiếu cách này, vì `ifu` cần EC còn trả lời. Hướng khả dĩ là Arduino Mega với [ecflash](https://github.com/system76/ecflash) **[I]**, còn thiếu mã chip và sơ đồ chân. Lệnh `isp` của nó lưu `backup.rom` rồi **xóa và ghi** nếu khác file đưa vào; phải sửa mã để dừng sau bước lưu nếu chỉ muốn đọc. **Tìm ra cách này trước khi flash EC mod đầu tiên.**
 
 ---
 
@@ -552,6 +584,7 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 - Trạng thái fuse PSB, model và điện áp chip SPI, mã chính xác của chip EC (cần máy thật).
 - `AmdSpiRomProtect*` khóa vùng nào và lúc nào; AFU có từ chối ROM có chữ ký capsule hỏng không.
 - Dữ liệu hiển thị menu của AMITSE.
+- `dump_ec.nsh` và `dump_bios_windows.bat` có chạy đúng trên máy thật không: đủ dữ liệu, EC trở lại bình thường sau `FC`.
 - Phần mềm nào ghi EC RAM 0x9F/0xA0. Khởi động lại, tắt máy hoặc ngủ có làm reset EC không.
 - Ánh xạ I2EC của host cho cả dải `0x90xx–0x97xx`, và phần mềm nào dùng hộp thư `0x96F0`.
 - Địa chỉ PWM từ host, giá trị cảm biến khi giao dịch SMBus lỗi, tải của PWM 0x1803 và 0x1807.

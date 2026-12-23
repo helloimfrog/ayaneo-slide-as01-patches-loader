@@ -1,3 +1,8 @@
 # Vendor files are hash-checked: never convert line endings.
 bios/** -text
 ec/** -text
+# Shell scripts must keep LF even when cloned on Windows.
+*.sh text eol=lf
+# Batch and UEFI Shell files need CRLF. Scoped to tools/ so vendor files stay untouched.
+tools/*.bat text eol=crlf
+tools/*.nsh text eol=crlf
