@@ -1,0 +1,3 @@
+# Vendor files are hash-checked: never convert line endings.
+bios/** -text
+ec/** -text

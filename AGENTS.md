@@ -1,0 +1,559 @@
+# AGENTS.md: firmware AYANEO Slide (board `AS01`)
+
+Tài liệu nền cho việc patch, sửa lỗi và mod firmware của AYANEO Slide. Repo có hai gói firmware gốc: **BIOS** (AMI Aptio V, AMD Phoenix FP7) và **EC** (nhân 8051, họ ITE IT557xE theo header script **[I]**, mã chip thực **[U]**).
+
+Mức độ tin cậy của mỗi thông tin:
+
+- **[V]** (verified) dựa trên byte, mã máy hoặc kết quả công cụ trên file trong repo. Có thể là kết quả phân tích trước đây. Cần đối chiếu lại phần định sửa.
+- **[I]** (inferred) là suy luận từ bằng chứng, chưa chứng minh.
+- **[U]** (unknown) là phần chưa biết. Không được coi là đúng khi viết patch.
+
+Dòng không có nhãn: lấy từ mã, công cụ hoặc tài liệu hãng nhưng chưa được đối chiếu độc lập. Đọc lại byte hoặc mã trước khi dựa vào đó để patch.
+
+Toàn bộ là phân tích tĩnh. **Chưa có gì được flash hay thử trên máy thật.** [V] trên file chỉ áp dụng cho đúng SHA-256 ở mục 2. Offset file bắt đầu từ 0. Khoảng `[a, b)` kết thúc ngay trước b. Phân biệt offset file, CODE theo bank, XDATA, offset EC RAM và cổng I/O của host.
+
+**Bắt đầu bằng `python3 tools/verify_stock.py` từ thư mục dự án.** Dừng nếu lỗi. Xem phạm vi kiểm tra ở mục 6. Không chạy BAT, EFI hoặc NSH để kiểm tra file.
+
+---
+
+## 1. Quy tắc bắt buộc
+
+1. **Không sửa file gốc của hãng.** Copy ra nơi khác, patch bản copy, giữ bản gốc để diff. Đối chiếu hash ở mục 2 trước khi bắt đầu. Với dump riêng, lưu SHA-256 riêng, kiểm tra lại bố cục và từng bản sao trước khi áp dụng offset.
+2. **Không flash khi người dùng chưa yêu cầu rõ ràng.** Flash sai có thể làm máy không khởi động được.
+3. **Phải có đường cứu trước khi flash bản mod:** dump SPI 32 MiB của chính máy đó (đọc hai lần, hash phải trùng), dump EC, và có programmer ngoài. Giữ riêng hai lần đọc EC, so kích thước và hash. Xác minh programmer hỗ trợ đúng chip, điện áp và cách phục hồi từng loại. Dump có thể chứa NVRAM, SMBIOS và serial riêng **[I]**. Giữ kín. Hash trùng chưa loại trừ hai lần đọc sai giống nhau. Dump EC của máy đang chạy tốt **có thể khác file hãng** ở các vùng EC tự ghi (mục 5.8). Không kết luận dump hỏng chỉ vì khác hash file hãng.
+4. **Đúng bản RAM.** Hãng cảnh báo flash nhầm bản 16G/32G/64G thì máy không khởi động được.
+5. **Patch BIOS phải sửa đủ mọi bản sao** (mục 4.2) và tính lại checksum. Sửa một bản sao là lỗi.
+6. **Mỗi patch phải có:** offset, byte cũ, byte mới, lý do, mức tin cậy. Ghi rõ bản RAM, SHA-256 đầu vào và đầu ra. Script phải kiểm tra kích thước, hash và toàn bộ byte cũ trước khi tạo file mới. Dừng nếu sai hoặc đích đã tồn tại.
+7. **Mỗi lần chỉ đổi một thứ**, và ưu tiên cách không cần flash (mục 7).
+8. Không flash file do `tools/ec8051.py split` tạo ra. File đó chỉ để phân tích.
+9. **Không quét, dò hay ghi thử I2EC (4E/4F).** Một byte `DDh` ghi vào XDATA `0x96F0` làm EC xóa flash của chính nó, mặc định tại địa chỉ 0 (mục 5.8). Khi người dùng yêu cầu, chỉ được ghi các XDATA sau: `0x91D1` (ngưỡng sạc), `0x9187` (cờ LED), `0x9170–0x9186` và `0x91B0–0x91C6` (dữ liệu LED và byte kích hoạt). Mọi địa chỉ khác đều cấm, kể cả các địa chỉ được nhắc tới ở mục 5. Ghi quá `0x91C6` hai byte là chạm cờ tắt điều khiển quạt `0x91C8`.
+
+---
+
+## 2. Danh mục file
+
+Nguồn: `bios/` lấy từ gói hãng `AS01-BIOS-20240606-CN` (thư mục `AYANEO/`), `ec/` lấy từ gói `SLIDE_EC_20240628` (thư mục `EC/`). Repo chỉ giữ file cần cho phân tích và flash, tên và nội dung không đổi. Đã bỏ readme, ghi chú cập nhật và `bootia32.efi` (bootloader 32-bit).
+
+### BIOS: `bios/{16G,32G,64G}/`
+
+| File | Kích thước | SHA-256 |
+|---|---|---|
+| `16G/E.AS01_A_AYA_V.D16.M2.006.202406061707` | 32 MiB | `b42ac1fc53d93780c761d4f54142d06913b3e89fb02eb6020ac2a9cedc0f29df` |
+| `32G/E.AS01_A_AYA_V.D32.M3.006.202406061711` | 32 MiB | `9e11ac5aff605d4ed5bc6d37da9e8a7f78e0d604e190fe9b47df7dfa9d9af64f` |
+| `64G/E.AS01_A_AYA_V.D64.M4.006.202406061720` | 32 MiB | `0c3f2990ac983ae573441aa5eacd4eaf95df454f54a2249ae07a79e9e4033d23` |
+| `AFUWINx64.exe` (AFU 5.15.02.0078) | giống nhau ở 3 thư mục | `9476498ae0bf344c3a573f3f995a621033be45fe8daff9bbcd25e4cceae72e6d` |
+| `amigendrv64.sys` | giống nhau ở 3 thư mục | `ffc72f0bde21ba20aa97bee99d9e96870e5aa40cce9884e44c612757f939494f` |
+
+- `01_start.bat` chỉ khác nhau ở tên ROM. Script gọi AFU và ROM bằng tên trong cùng thư mục, nên mỗi thư mục phải giữ đủ bốn file.
+- Ghi chú cập nhật của hãng (10/06/2024): sửa hiệu năng thấp của một số game D3D11 ở mức điện thấp, và lỗi nháy màn hình hiếm gặp ở độ sáng thấp.
+- AGESA: `PhoenixPI-FP8-FP7 1.0.0.1g` **[V]**.
+
+### EC: `ec/`
+
+| File | Kích thước | SHA-256 |
+|---|---|---|
+| `ITE_Eii_00_AS01_A_V02001B.T6.bin` | 131072 B | `c710986f9f89c84d27d386f3b618adbe53659239e55519199f7c3f138f4282cb` |
+| `ifu.efi` (ITE Flash Utility 2.3.1a) | 106336 B | `16c0827384c6b4509799d02d7560b413642e413582591b49fd6f428896b28176` |
+
+- Thư mục `ec/` giữ đúng bố cục gốc USB của hãng: `FEC64.NSH`, `EFI/BOOT/Startup.nsh` và `EFI/BOOT/BootX64.efi`.
+- Readme của hãng: bản EC này thêm tính năng **bypass power supply** (cấp điện thẳng, không qua pin).
+- Phiên bản EC đọc từ mã: `0.1B.1`, build `2024-06-27 11:58:43` **[V]**.
+
+Cả 17 file hãng trong repo có trong [stock.sha256](tools/stock.sha256), gồm cả bootloader EFI và script. Hash ghi nhận bộ file hiện có, không chứng thực nguồn tải.
+
+### Metadata dễ gây nhầm
+
+- Phần comment đầu `FEC64.NSH` ghi `EC_AB08_V8_3_0_0_59.bin`, 2023/12/02. Đây là comment cũ của dự án khác. Lệnh bên dưới vẫn flash đúng file AS01.
+- Chuỗi `INTEL ADL` trong EC là phần sót lại từ template; ngày giờ đi kèm là thật.
+- BIOS chứa một image EC Microchip ở 0x81000, có vẻ sót lại từ board tham chiếu AMD **[I]**. EC thật của máy là ITE.
+- Không thấy chuỗi ASCII `AYANEO` trong ba file ROM thô **[V]**. Nguồn của chuỗi DMI trên máy: **[U]**.
+
+---
+
+## 3. Quy trình flash gốc của hãng
+
+### BIOS (Windows, quyền admin, cắm sạc)
+
+```
+AFUWINx64 <rom> /p /b /n /k /l /x /Shutdown
+```
+
+| Cờ | Tác dụng |
+|---|---|
+| `/p` `/b` | ghi Main BIOS, Boot Block |
+| `/n` | ghi NVRAM. Có thể mất cài đặt hiện tại **[I]** |
+| `/k` `/l` | ghi mọi non-critical block, mọi ROM hole |
+| `/x` | có thể bỏ qua kiểm tra ROM ID **[I]**. Không dựa vào AFU để chặn bản RAM sai |
+| `/Shutdown` | tắt máy sau khi flash |
+
+Mô tả cờ có trong chuỗi của file exe; việc ghép chữ cái với mô tả theo cách dùng AFU thông thường **[I]**. Không có `/r` (giữ SMBIOS). Sau khi máy tắt, chờ 10 phút; lần khởi động đầu lâu hơn bình thường (theo Readme).
+
+### EC (UEFI Shell)
+
+**Cảnh báo tự chạy [V].** `EFI/BOOT/Startup.nsh` xét lần lượt `fs0:` đến `fs8:`. Mỗi lần gặp `FEC64.NSH` lại gán biến `test`, nên ổ khớp cuối cùng được chọn. Script gọi `FEC64.NSH` không hỏi xác nhận. Không boot bộ USB này để vào shell kiểm tra hay backup.
+
+Readme hãng mô tả USB FAT32 chứa nội dung `ec/` ở thư mục gốc, cắm sạc, F7 rồi boot USB. Hãng có nhắc thử lại nếu máy đen màn hình rồi tự khởi động lại. Không áp dụng máy móc cho lỗi ACK, lỗi ghi hoặc bản mod.
+
+```
+mm 66 DD -w 1 -io        (hai lần)
+ifu ITE_Eii_00_AS01_A_V02001B.T6.bin 0
+```
+
+Hành vi của `ifu.efi`, đọc từ mã decompile:
+
+- Gửi lệnh `DC` qua port 66h, EC trả `33h` rồi vào follow mode. Sau đó xóa, kiểm tra xóa, ghi, kiểm tra ghi theo từng block **[V]**.
+- Nếu nhận byte khác `33h`, chương trình in "EC ACK Fail" và **vẫn chạy tiếp**. Nếu không có byte trả về, vòng chờ port `66h` bit 0 trong `0x43D0` không có timeout rõ ràng **[V]**.
+- Không thấy kiểm tra chữ ký hay model trong routine flash 0x43D0 **[V]**. Parser ở `0x4CE0` chỉ so tham số khác 0 với kích thước làm tròn lên KiB. Script truyền `0` nên bỏ phép so này **[V]**. Kiểm tra độc lập đúng 131072 byte và đúng hash.
+- **Verify lỗi thì không thử lại.** Khi kiểm tra xóa hoặc kiểm tra ghi sai, `0x43D0` gửi `FE` (hoặc `FC` nếu có `/j`) rồi thoát **[V]**. EC rời chế độ flash với ảnh ghi dở, và có thể không chạy lại được **[I]**. Phải có cách nạp ngoài trước khi flash, kể cả với file gốc.
+- `ifu` đọc mã chip. Với ID `8631h`, `8632h`, `8638h`, nó tự gửi `DE` nếu không có `/e`, hoặc `DD` nếu có **[V]**. `DE` đổi `0x009F` từ `4Fh` sang `0Fh`, tức đổi vùng flash đích **[I]**. ID của AS01: **[U]**. Giữ nguyên script hãng, không thêm bớt cờ.
+- **`/S` cũng đưa EC vào chế độ flash.** Nhánh lưu ở `0x4CE0` mở `ITEFW.bin` bằng `wb+` (ghi đè), gửi `DC`, vẫn đi tiếp nếu sai ACK, gọi `0x422C` rồi gửi `FE` hoặc `FC` **[V]**. Số khối 32 KiB tính bằng chia nguyên tham số dương cho 32. `/S 128` tương ứng 4 khối theo mã. Khả năng đọc đủ và trở lại bình thường trên AS01 **[U]**. Không coi đây là thao tác đọc thụ động hay đường cứu đã xác nhận.
+
+---
+
+## 4. BIOS
+
+### 4.1 Bản đồ flash (bản 16G, offset trong file)
+
+| Offset | Nội dung |
+|---|---|
+| 0x0001000–0x0063900 | nhiều blob firmware TI USB-C PD |
+| 0x0020000 | EFS (bảng con trỏ firmware của AMD) |
+| 0x0073000 | retimer Parade PS8830 |
+| 0x0081000 | image EC Microchip (không phải EC của máy, **[I]**) |
+| 0x00C1000 / 0x00E1000 | PSP NVRAM / RPMC NVRAM |
+| 0x0121000 / 0x0122000 | PSP L1 và bản dự phòng |
+| 0x0123000–0x0124800 | các bảng ISH (chọn slot A/B) |
+| **0x0125000 / 0x0524000** | **slot A**: PSP L2 / BIOS L2 |
+| **0x05B4000 / 0x09B3000** | **slot B**: PSP L2 / BIOS L2 |
+| 0x1000000 (dài 0x9B0000) | FV chính. FV con chứa logo bắt đầu tại 0x1000090. DXE FV nén LZMA trong file `9E21FD93` ở 0x10D25C0 |
+| 0x19B0000 | vùng NV storage |
+| 0x19C0000 | NVRAM (NVAR, chứa StdDefaults) |
+| 0x19E0000 | NV storage |
+| **0x1A00000 / 0x1D00000** | PEI/recovery FV, hai bản giống hệt, mỗi bản 0x300000 |
+
+### 4.2 Các bản sao phải sửa đồng thời **[V]**
+
+| Dữ liệu | Offset | Ghi chú |
+|---|---|---|
+| APCB cấu hình (0x128 B) | 0x525000, 0x534000, 0x9B4000, 0x9C3000 | 4 bản giống hệt |
+| APCB lớn, có dữ liệu SPD (0x169C B) | 0x528000, 0x9B7000 | 2 bản giống hệt |
+| PEI FV | 0x1A00000, 0x1D00000 | 2 bản giống hệt |
+| Slot A / slot B (PSP L2 + BIOS L2, gồm cả APCB ở trên) | `[0x125000, 0x5B4000)` / `[0x5B4000, 0xA43000)` | giống hệt từng byte ở cả ba ROM |
+
+Sửa byte tại X trong slot A thì sửa cả X + 0x48F000. BIOS directory của cả hai slot cùng trỏ tới hai bản PEI FV ở trên. **FV chính (DXE, Setup, logo) chỉ có một bản**: slot A/B không cứu được lỗi ở vùng này **[I]**.
+
+APCB lớn cũng có token `0x37B1F8CF` (0x529654, 0x9B8654) với giá trị 0x20 ở cả ba ROM. Đây **không phải** bản sao bị sót của giá trị UMA; đừng sửa theo.
+
+Checksum APCB: byte tại `+0x10`, chọn sao cho tổng mọi byte trong độ dài ghi tại `+0x08` bằng 0 mod 256. Đã kiểm tra đúng trên cả 6 APCB của cả 3 ROM.
+
+### 4.3 Chữ ký và bảo vệ
+
+- **Aptio capsule** (RSA2048/SHA256) ở 0x125244C (16G), 0x1252414 (32G), 0x125242C (64G). UEFIExtract 0.40.0 báo cả `Signature: valid` và `Root signature: valid` trên ba ROM **[V]**. Vùng ký phủ gần hết ROM. **Sửa trong vùng ký làm hỏng chữ ký, và không có khóa riêng để ký lại.**
+- Ví dụ ngoài các `Signed range` của capsule **[V]** gồm FV logo `[0x1000090, 0x1020090)`, EFS `[0x20000, 0x21000)`, NV `[0x19B0000, 0x19C0000)` và vùng FFh `[0xA43000, 0x1000000)`. Kiểm tra log đúng ROM trước mọi thay đổi. Phạm vi này không chứng minh vùng trống dùng được hoặc AFU chấp nhận.
+- **Logo [V]** nằm trong FFS `7BB28B99-61BB-11D5-9A5D-0090273FC14D` tại `0x1000108`, dài `0x45F`. Section GUID-defined tại `0x1000120`, dữ liệu LZMA `[0x1000138, 0x1000567)`. Sau giải nén, bỏ header raw 4 byte mới tới BMP 1920×1080, 4 bpp. Ghi BMP trực tiếp vào đầu FV sẽ phá header. Cảnh báo `IMG-012` tại `0x1000090` đã có trên cả ba bản gốc.
+- AFU hoặc BIOS nhiều khả năng từ chối ROM mod (có `SecSMIFlash`, `SecFlashUpdDXE`), khi đó cần programmer ngoài **[I]**.
+- **PSB (Platform Secure Boot): bằng chứng trái chiều, trạng thái fuse trên CPU [U].**
+  - Nghiêng về có dùng: BIOS directory có khóa công khai RTM type 05h (0x524400, 0x9B3400), và khóa này ghi mục đích sử dụng `8h (platform secure boot)` **[V]**.
+  - Nghiêng về không dùng: không có mục chữ ký RTM type 07h **[V]**.
+  - Tác động phụ thuộc vùng được xác thực và cấu hình máy **[U]**. Không suy ra máy có khởi động được từ riêng chữ ký capsule. **Phải kiểm tra trên máy thật trước khi mod.**
+- `AmdSpiRomProtectDxe` (hàm tại 0x82C) đọc 16 byte từ `0xFEC10000`. Nếu có byte khác FFh, nó ghi `06h` vào `0xFEC10009` và xóa bit 22–23 của `[0xFEC10000]` **[V]**. Đây có vẻ là bước khóa thanh ghi bảo vệ ROM của SPI controller **[I]**. Vùng bị khóa, thời điểm chạy và phần PEI: **[U]**.
+- Điện áp, model và vị trí chip SPI: **[U]**. Đọc mã trên chip trước khi kẹp programmer; nhầm 3.3 V với 1.8 V có thể làm hỏng chip.
+
+### 4.4 Khác biệt giữa ba bản RAM **[V]**
+
+- **32G và 64G** có vùng `[0x19C0000, 0x19E0000)` giống hệt. APCB lớn khác 8 byte ở `+0x0C`, `+0x0D`, `+0x10` và 5 vị trí dưới đây. APCB nhỏ chỉ khác 3 byte `+0x0C`, `+0x0D`, `+0x10`. Khoảng 20 module (Setup, AMITSE, Nvram…) lệch vài byte, một phần là ngày giờ build; vì DXE FV nén LZMA nên diff thô rất lớn. Hãy so từng module sau giải nén.
+- **16G và 32G** khác thêm:
+
+| Mục | 16G | 32G / 64G |
+|---|---|---|
+| UMA (VRAM iGPU), APCB token `0x37B1F8CF` | 0xC00 = 3 GB | 0x1800 = 6 GB |
+| Default `NB Azalia` (`AmdSetupPHX`+0x184) | 0 (Disabled) | 0x0F (Auto) |
+| APCB lớn, 20 byte tại +0x971 | `MT62F1G32D2DS-026 WT` | toàn 0 |
+| APCB lớn, 3 byte tại +0x986 | `80 2C 42` | `00 00 00` |
+| AMITSESetupData sau giải nén | 161880 byte | 161888 byte, 32G và 64G giống nhau |
+
+**Không nhận dạng bản RAM bằng chuỗi SPD hay giá trị UMA.** Cả ba đều có `MT62F1G32D2DS-026 WT` tại APCB lớn +0x581. Bản 16G có thêm chuỗi đó tại +0x971. Bản 32G và 64G cùng UMA nhưng khác dữ liệu bộ nhớ. So SHA-256 toàn ROM với đúng bản RAM.
+
+| Offset tương đối trong mỗi APCB lớn | +0x895 | +0x896 | +0x89C | +0x8A0 | +0x8A8 |
+|---|---|---|---|---|---|
+| 16G | 21 | 95 | 02 | 00 | AA |
+| 32G | 21 | B5 | 0A | 48 | AA |
+| 64G | 29 | F5 | 49 | 51 | B4 |
+
+Byte hex dùng để đối chiếu. Ý nghĩa từng trường **[U]**. Không chuyển bản RAM bằng cách chép các byte này.
+
+Default UMA không chỉ nằm trong APCB: `CbsBasePeiPHX`, `CbsBaseDxePHX`, `CbsSetupDxePHX`, `CbsSetupSmmPhx` và biến `AmdSetupPHX` trong StdDefaults (0x19C0000) cũng đổi theo. Chỉ sửa APCB thì default của Setup sẽ lệch với APCB.
+
+Token nằm ở APCB+0x118, giá trị u32 ở APCB+0x11C. Token `0xB331378E` ở APCB+0x120 cũng khác nhau, ý nghĩa **[U]**.
+
+### 4.5 Module quan trọng
+
+| Module | GUID | Vai trò |
+|---|---|---|
+| Setup | `899407D7-99FE-43D8-9A21-79EC328CAC21` | menu BIOS |
+| AMITSE | `B1DA0ADF-4F77-4070-A88E-BFFE1C60529A` | giao diện Setup, quyết định menu nào hiện |
+| AMITSESetupData | `FE612B72-203C-47B1-8560-A66D946EB371` | Freeform nén LZMA **[V]**, cách chọn menu **[U]** |
+| CbsSetupDxePHX | `95BA4462-7EF0-49A3-9702-6896C39E414C` | AMD CBS |
+| AmdPbsSetupDxe | `BBB77CB9-762D-436C-AC40-8EE4901C3446` | AMD PBS |
+| AodDxe | `442BA91E-B0A8-499F-94F7-2E922C9AAE0D` | ép xung |
+| OEMGfxUMASizeDxe | `EE970ADE-A2CF-4FDC-B3CE-8C0C9C69F731` | đổi UMA theo EC (mục 4.6) |
+| BatteryInfoDxe | `23F0F40F-686D-45E4-B26E-11F9F265CF66` | thông tin pin, truy cập EC qua 62/66 |
+| OEMECPei | `B1BE2060-4EF0-49ED-AD8A-2F7230573034` | **stub rỗng**: entry point chỉ `xor eax,eax; ret` **[V]** |
+| ScreenRotation | `CCF9768E-73A0-45A9-BA1D-0C56818E3A3A` | xoay màn hình (biến `ScreenRotationPolicy`) |
+| SmiFlash / SecSMIFlash | `BC327DBD-…` / `3370A4BD-…` | flash qua SMI |
+| DSDT | `C118F50D-391D-45F4-B3D3-11BC931AA56D` | ACPI chính, kèm hơn 50 SSDT |
+
+### 4.6 `OEMGfxUMASizeDxe`: EC điều khiển kích thước VRAM **[V, đọc từ mã]**
+
+PE32 của module giống nhau ở ba ROM (SHA-256 `f9022cd807742ff5811a21e5d41a7c7c74848291f588507f03241831d23c717a`). Các địa chỉ sau nằm trong PE32 đã trích. Khi DXE chạy, module thực hiện các bước sau.
+
+1. Đọc EC RAM `0x9F` (byte thấp) và `0xA0` (byte cao) qua lệnh `80h`, ghép thành số MB.
+2. Tại `0x582–0x59B`, ghép `(high << 8) + low`. Sau khi tìm được protocol, đọc token `0x37B1F8CF` tại `0x5CB`.
+3. Nếu số từ EC khác 0 và khác token, yêu cầu ghi tại `0x5EE`. Nhánh thành công gọi tiếp protocol tại `0x604` (lưu APCB **[I]**), kể cả khi không đổi token. Nhánh đã yêu cầu ghi và không báo lỗi mới gọi reset tại `0x623`. Không thấy kiểm tra riêng kết quả đọc token trước khi so giá trị ở `0x5D5`.
+
+**Rủi ro ghi dở.** Hai byte được đọc riêng. Nếu chỉ một byte được cập nhật trước boot, BIOS có thể dùng giá trị ghép sai. Không ghi thử. `0` bỏ qua yêu cầu đổi, không khôi phục giá trị cũ. IFR dùng u32, `Auto = 0xFFFFFFFF` không biểu diễn được trong cặp EC u16.
+
+Mã EC không có tham chiếu DPTR trực tiếp nào tới `0x049F`/`0x04A0`, nên giá trị có vẻ do phần mềm trên host ghi vào (ví dụ AYASpace) **[I]**. Module không kiểm tra giá trị hợp lệ: ghi số lạ có thể khiến máy không khởi động được. Các giá trị có trong IFR (MB): 64, 80, 96, 128, 256, 384, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 16384 **[V]**.
+
+Reset EC xóa cặp byte này về 0 (mục 5.2) **[V]**. EC không bị reset khi chỉ khởi động lại host **[I]** (tính năng UMA cần giá trị sống qua lần khởi động lại; chưa thử trên máy), nên giá trị có thể còn hiệu lực ở lần boot sau.
+
+**EC hỏng có thể làm BIOS treo.** Mọi vòng chờ port `66h` trong module (`0x4E4–0x580`) đều không có timeout **[V]**. EC mod không trả lời lệnh `80h` thì máy dừng ở đây. Module ghi `EBh` (chờ IBF) và `ECh` (chờ OBF) ra port `80h`, có thể dùng để chẩn đoán.
+
+### 4.7 Biến Setup
+
+`AmdSetupPHX`, GUID `3A997502-647A-4C82-998E-52EF9486A247`, dài 0x67F:
+
+| Offset | Kiểu | Ý nghĩa |
+|---|---|---|
+| 0x17C | u8 | iGPU Configuration (0 tắt, 1 UMA_SPECIFIED, 2 UMA_AUTO, 3 GAME_OPTIMIZED, 15 Auto) |
+| 0x17E | u32 | UMA Frame buffer Size, tính bằng MB |
+| 0x184 | u8 | NB Azalia (audio) |
+| 0x1B8 / 0x1B9 | u8 / u32 | SPL control / SPL (mW) |
+| 0x1BD / 0x1BE / 0x1C2 / 0x1C6 | u8 / u32 / u32 / u32 | PPT control / fast PPT (mW) / slow PPT (mW) / slow PPT time (s) |
+| 0x1CA / 0x1CE | u8 / u32 | STAPM control / Tskin time constant (s) |
+| 0x1CB / 0x1CC / 0x1CD | u8 mỗi trường | System Temperature Tracking / STAPM Boost Override / STAPM Boost |
+| 0x243 | u32 | APU-only sPPT (mW) |
+
+Offset tính từ đầu payload, số nhiều byte theo little-endian. Trong ba ROM hãng, NVAR `AmdSetupPHX` của StdDefaults bắt đầu tại `0x19C07ED`, payload tại `0x19C0804`, UMA tại `0x19C0982`, Azalia tại `0x19C0988` **[V]**. Khi đọc biến đang dùng, xác minh lại GUID, kích thước và phần header của công cụ. Vị trí trong dump riêng **[U]**.
+
+Các biến khác: `AMD_PBS_SETUP` (`A339D746-F678-49B3-9FC7-54CE0F9DF226`, 0x500 B), `AodSetupPhx` (GUID `5ED15DC0-EDEF-4161-9151-6014C4CC630C`, 0x1A8 B).
+
+Form Setup có đủ Main, Advanced, Chipset, Security, Boot, Save & Exit, cùng link tới AMD CBS và AMD PBS. Nhiều mục bị `SuppressIf` ẩn (Setup 160, CBS 213, AOD 100, PBS 44). Menu nào thực sự hiện trên máy còn phụ thuộc dữ liệu AMITSE, chưa phân tích **[U]**.
+
+### 4.8 ACPI và EC
+
+- EC: `\_SB.PCI0.SBRG.EC0`, port 62h/66h, region `ECF2` dài `0xFF` byte (offset `0x00–0xFE`). DSDT.aml giống nhau ở cả ba ROM **[V]**.
+- `_Q0A` đổi nguồn AC, `_Q0B` pin, `_Q0C`/`_Q0D` nắp máy.
+- **Xung đột tên trường [V]**. `EC0._Q0A` ghi `SHIP = Zero` khi có AC. `SHIP` ở offset `0x07` cũng là nơi EC khởi tạo tháng build. Giá trị đọc lúc chạy có thể khác tháng. Đừng suy chức năng EC chỉ từ tên trong DSDT.
+- `BAT0._BIF` trả chuỗi giả: "Li-ion Real Battery", serial "123456789", "Amd Battery".
+
+---
+
+## 5. EC
+
+### 5.1 Bố cục file **[V]**
+
+| File offset | CODE | Nội dung |
+|---|---|---|
+| 0x00000–0x07FFF | 0x0000–0x7FFF | vùng chung |
+| 0x08000–0x0FFFF | 0x8000–0xFFFF | bank 0 |
+| 0x10000–0x17FFF | 0x8000–0xFFFF | bank 1 |
+| 0x18000–0x1FFFF | 0x8000–0xFFFF **[I]** | byte đầu `22h` (`RET`), còn lại FFh **[V]**. Không có thunk chọn bank 2. **Không trống khi chạy**: EC tự xóa và ghi `0x1B000–0x1FFFF` (mục 5.8) |
+
+- Vùng chung và bank 0: file offset = địa chỉ CODE. Bank 1: file offset = CODE + 0x8000.
+- Thunk gọi chéo bank: `[0x3050, 0x361D)` (297 mục × 5 byte, 290 đến bank 0, 7 đến bank 1). Bảng switch Keil `?C?CCASE`: 0x4416. Gọi con trỏ hàm `?C?ICALL`: 0x443C, dùng cho bảng ngắt, hai bảng 0x2A48 và 0x2CCB (có vẻ của bàn phím **[I]**) và chuỗi nguồn (0x3664–0x3793).
+- Bảng ngắt: `[0x06CA, 0x084A)`, 192 địa chỉ 2 byte big-endian, chọn theo XDATA `0x1110` tại `0x0610–0x0627` **[V]**.
+- Header `0x40–0x5F` gồm chuỗi A5h, các byte cấu hình và `ITE EC-V14.6`. Không sửa. Ý nghĩa từng byte **[U]**.
+- Các dải FFh trong file gốc gồm 0x5000–0x7F7F (vùng chung), 0xFCEE–0xFFFF (bank 0), 0x11960–0x17FFF (file offset, bank 1). Đã kiểm tra toàn FFh **[V]**; EC có đọc vùng này làm dữ liệu hay không thì chưa loại trừ **[U]**.
+- Không tìm thấy checksum ở cuối image. EC có tự kiểm tra ở chỗ khác hay không: **[U]**.
+
+### 5.2 Luồng chính
+
+Vector 0x0000 → reset 0x0070 → init 0x00D2 → main 0x0400 → vòng lặp 0x04AB → dispatcher 0x0D88 (cờ 26h.x/27h.x) → tác vụ định kỳ 0x0E9D.
+
+Từ vector reset, `0x2951` và `0xE1DC` xóa XDATA `0x0000–0x0FFF` và `0x9000–0x97FF` về 0 **[V]**. Mọi giá trị host đã đặt trong hai vùng này đều mất: UMA `0x049F/0x04A0`, cờ quạt `0x91C8`, ngưỡng sạc `0x91D1`, cờ LED `0x9187`. Nhánh `FC` của chế độ flash nhảy thẳng về 0x0400 nên không chạy bước xóa.
+
+### 5.3 Giao tiếp với host
+
+**ACPI EC RAM: offset `N` = XDATA `0x0400 + N`** (đọc 0xDD5D, ghi 0xDD70). Sau ghi, `0x64` và `0x65` còn gọi xử lý riêng tại `0xD95A` và `0xD992` **[V]**.
+
+**I2EC qua port 4E/4F [I]**. Các offset 87, 86, C6, D1 cho thấy host `0xD1xx` có thể ánh xạ đến XDATA `0x91xx`. Chưa xác minh cả cửa sổ. Driver `ayaneo-platform` nhận Slide bằng DMI board vendor `AYANEO`, board name `AS01`. Hàm `ayaneo_check_charge_control` so hai byte đầu phiên bản với `00 1B` và chấp nhận kết quả ≥ 0.
+
+**Tránh nhầm địa chỉ.** ACPI offset `0xD1` tới XDATA `0x04D1`, khác XDATA `0x91D1`. Lệnh `DD/DE` tác động `0x009F`, khác `0x049F` của UMA.
+
+Trình tự truy cập một byte, theo driver đó (`HI` = 0xD1, `LO` = offset):
+
+```c
+outb(0x2e, 0x4e); outb(0x11, 0x4f); outb(0x2f, 0x4e); outb(HI, 0x4f);   // địa chỉ cao
+outb(0x2e, 0x4e); outb(0x10, 0x4f); outb(0x2f, 0x4e); outb(LO, 0x4f);   // địa chỉ thấp
+outb(0x2e, 0x4e); outb(0x12, 0x4f); outb(0x2f, 0x4e);
+if (write_requested) outb(val, 0x4f);
+else val = inb(0x4f);
+```
+
+Chuỗi này không nguyên tử. Driver giữ ACPI global lock trong lúc truy cập; phần mềm khác cũng phải khóa tương tự và không chạy song song với driver hay AYASpace.
+
+Nguồn: [ayaneo-platform](https://github.com/ShadowBlip/ayaneo-platform/blob/main/ayaneo-platform.c), [ayaneo-ec](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/ayaneo-ec.c).
+
+Lệnh qua port 66h ở chế độ thường. Tại `0x088A` dispatcher gọi `0x0A06`, sau đó `0x088F` gọi phần OEM `0xDC6C` qua thunk nếu hàm đầu trả về **[V]**.
+
+| Lệnh | Tác dụng |
+|---|---|
+| 80 / 81 / 84 | đọc / ghi / query |
+| 82 / 83 | bật / tắt burst. `82` còn đặt bit 7 của XDATA `0x00D0` tại `0xDCAE`. `83` không xóa bit này |
+| 86 / 87 | bật / tắt ACPI mode (0x00D0 bit 7) |
+| A1 | đọc TESR (ECRAM 0x22) |
+| E1 / E2 | bật / tắt ECRAM 0xF9 bit 0 |
+| **DC** | **vào chế độ flash. Không gửi khi thử nghiệm** |
+| DD / DE | đặt XDATA 0x9F = 4F / 0F (dùng quanh lúc flash) |
+| F0 | ghi FFh vào XDATA 0x00FC tại 0x0901, mục đích **[U]** |
+| **FC rồi FD** | `FC` đặt cờ, `FD` khi cờ bật dẫn đến vòng lặp tại 0xDC66 **[V]**, reset EC **[I]** |
+
+**Sau `DC` bảng trên không còn áp dụng.** `0x8A74` gọi `0x800C`, ghi ACK `33h` tại `0x8018–0x801A`. Trong vòng này, `FC` dẫn về main `0x0400`, `FE` dẫn tới nhánh kết thúc bằng vòng chờ tại `0x8124` **[V]**. Không thử các lệnh này trên máy.
+
+**Có đường vào chế độ flash thứ hai [V].** EC nhận lệnh từ một kênh host khác qua thanh ghi `0x1510/0x1511/0x1514` (hàm `0xFB0B`). Lệnh `DC` trên kênh này gọi `0xDDBC`: trả `33h` rồi chạy vòng lặp flash riêng, cũng có `FC` về `0x0400` và `FE` kết thúc bằng vòng chờ. Cổng host tương ứng có vẻ là `68h/6Ch`, cặp mặc định của kênh PM thứ hai trên chip ITE **[I]**. Không gửi byte thử nào tới hai cổng này.
+
+### 5.4 EC RAM
+
+| Offset | Ý nghĩa |
+|---|---|
+| 0x00–0x02 | `00 1B 01` do hàm 0xF136 khởi tạo. Hàm bỏ qua 0x03 và ghi 0 vào 0x04 |
+| 0x05–0x0B | giá trị khởi tạo `E8 07 06 1B 0B 3A 2B` (năm little-endian). Xem lưu ý 0x07 ở mục 4.8 |
+| 0x6B | nhiệt độ điều khiển quạt (đọc qua SMBus 0x98) |
+| 0x70 | nhiệt độ cho hai kênh PWM phụ |
+| 0x76 / 0x77 | RPM quạt, byte cao / byte thấp |
+| 0x80 | bit 0 có AC, bit 1 có pin |
+| 0x88–0x89 | B1FC, dung lượng khi đầy (little-endian) |
+| 0x8C–0x93 | 8C trạng thái, 8D–8E dòng, 8F–90 dung lượng còn lại, 91–92 điện áp, 93 phần trăm |
+| 0x9F / 0xA0 | UMA size (MB) mà BIOS đọc khi boot (mục 4.6) |
+
+Thanh ghi 0x1E, 0x4A, 0x4B của driver Linux `ayaneo-ec` **không có tham chiếu trực tiếp** trong EC này. Đừng giả định chúng hoạt động trên Slide.
+
+### 5.5 Quạt
+
+Luồng `0x0FA2 → 0xA28A → 0xA2B4 (LJMP) → 0xA5D4`. Thứ tự ưu tiên ghi XDATA `0x1804` theo mã **[V]**. T là byte EC RAM `0x6B`, đơn vị °C **[I]**. Dùng dòng khớp đầu tiên.
+
+| Điều kiện | PWM |
+|---|---|
+| XDATA 0x91C8 = A5h | trả về ngay, không ghi PWM |
+| XDATA 0x00B0 ≠ 1 | 0 |
+| ACPI mode tắt | 0x80 |
+| T ≤ 50 °C | 0x4D (77) |
+| 51–69 °C | `(9·T + 0x8B) & 0xFF`, tức 86 đến 248 |
+| T ≥ 70 °C | 0xFF |
+
+- **An toàn nhiệt.** Nhánh A5h bỏ qua cả xử lý nhiệt cao và trạng thái máy. Ánh xạ cờ `0x91C8` sang host `0xD1C8` **[I]**. Địa chỉ host của PWM **[U]**. Không ghi thử `0x1804` qua host hoặc bật chế độ tay khi chưa xác minh đường điều khiển và cách tự trả về tự động nếu phần mềm treo.
+- **Không có đường tự trả về.** `0xA5D4` là nơi duy nhất nạp địa chỉ `0x91C8`. Không thấy mã nào xóa cờ khi host treo, chỉ reset EC mới xóa **[V, trong mã đã duyệt]**. Khi cờ còn A5h, PWM giữ nguyên giá trị cuối dù nhiệt độ tăng.
+- **Đọc cảm biến.** Tại `0xA683` EC xóa `0x9300`, gọi `0x1769` rồi chép byte này vào `0x046B` mà không kiểm tra trạng thái ngay tại nơi gọi. Nếu giao dịch lỗi và bộ đệm vẫn là 0 thì T = 0 và PWM = 77, tức **quạt chạy chậm khi mất cảm biến** **[I]**. Kiểm tra cả T = 0, 50, 51, 69, 70, 255 và hai giá trị cờ khi mô phỏng.
+- Địa chỉ `0x1804` còn xuất hiện ở 5 chỗ ngoài mã đã duyệt (file offset 0xA476, 0xA579, 0xCAD0, 0xCB6B, 0xCB8B). Không tìm thấy lệnh hay con trỏ nào dẫn tới chúng; chưa chứng minh là mã chết.
+- 0xA57E (PWM 0x1803) và 0xA62D (PWM 0x1807) chạy theo ECRAM 0x70; chúng điều khiển linh kiện gì: **[U]**.
+- `0xA28A` đọc `0x181F/0x181E`, gọi `0xA47D` rồi ghi kết quả byte cao trước tại `0x0476/0x0477`.
+
+### 5.6 Sạc và bypass
+
+Luồng `0x0F8A → 0xA1A3 → 0xABCB`. Tại `0xAC3E–0xACA4`, EC chọn giá trị gửi thanh ghi `14h` theo `L = XDATA[0x91D1]` **[V]**. Ánh xạ host `0xD1D1` **[I]**. Giả sử L ổn định trong lần đọc.
+
+| Giá trị | Kết quả |
+|---|---|
+| 0 hoặc > 100 | bỏ hai phép kiểm ngưỡng, chọn dòng theo trạng thái máy |
+| 1–100 | chọn dòng 0 nếu `XDATA[0x0493] ≥ L` hoặc `R ≥ ((F // L) × 100) mod 65536`. Nếu cả hai sai, chọn dòng theo trạng thái máy |
+
+- R và F là u16 big-endian tại XDATA `0x0512` và `0x0514`. Hàm `0xB8C1` và `0xB867` chép chúng sang B1RC và B1FC. B1RC có thể được chỉnh tiếp. Tại `0xAC6D` gọi chia nguyên `0x436A`, sau đó nhân 100 bằng `0x4358` giữ 16 bit thấp, rồi so unsigned ở `0xBB6A` **[V]**.
+- `ayaneo-platform` dùng `01h` để bật bypass và `65h` (101) để tắt. Với L = 1, phần trăm ≥ 1 luôn chọn dòng 0. Ở 0% còn phụ thuộc phép so thứ hai. Chưa chứng minh chip tách pin vật lý, dòng đo thực bằng 0 hay mọi ngưỡng đều hoạt động như phần trăm mong muốn **[U]**.
+
+- **Phép kiểm thứ hai có lỗi số học.** `(F // L) × 100` tràn 16 bit khi `F // L ≥ 656`, nên L nhỏ có thể ngừng sạc sớm ngoài ý muốn. F = 0 (mất dữ liệu pin) cũng luôn chọn dòng 0. Với L không gây tràn và nhỏ hơn 100, phép này gần như không bao giờ đúng; ngưỡng thực tế là phần trăm ở `0x0493`.
+- Không có vùng trễ: pin tụt 1 % dưới L là sạc lại. Reset EC đưa L về 0, tức bỏ giới hạn.
+
+Giá trị thô cho SMBus `0x12` **[V]** gồm `15h = 13200`, `14h = 0` hoặc `1100/2500`, `3Fh = 3250/5000` (lần lượt `0x00B0 = 1` / khác 1). Cách hiểu là điện áp mV, dòng sạc mA và giới hạn đầu vào mA **[I]**. Ngoài ra EC ghi `12h = 645Eh`, `38h = 0304h`, và đọc `FEh`, `FFh` vào XDATA `0x05D8–0x05DB`. Không thấy mã so sánh hai ID này.
+
+Địa chỉ `12h` và bộ thanh ghi `12/14/15/38/3F/FE/FF` khớp [TI BQ24780S](https://www.ti.com/document-viewer/BQ24780S/datasheet/detailed-description) **[I]**. Xác nhận bằng mã trên chip, hoặc `FEh = 0040h` và `FFh = 0030h`. Nếu đúng chip này:
+
+- Bước dòng sạc 64 mA, điện áp 16 mV, dòng vào 128 mA, tính với điện trở đo 10 mΩ. Điện trở thật trên board **[U]**, nên dòng thật có thể khác.
+- `645Eh` đặt watchdog 175 s. Nếu EC ngừng ghi `14h`/`15h` quá thời gian đó, chip dừng sạc. EC mod không được bỏ nhịp ghi này hoặc tắt watchdog.
+- `38h = 0304h` là mặc định `0384h` nhưng tắt giới hạn dòng qua chân ILIM. Khi đó dòng sạc chỉ còn do thanh ghi quyết định.
+
+> **Cảnh báo:** không tăng điện áp hoặc dòng sạc khi chưa có datasheet của cell pin và chip sạc. Pin lithium sạc quá áp có thể cháy.
+
+### 5.7 LED
+
+Hàm 0xB018. Khi XDATA `0x9187 == 0xA5` (host 0xD187 **[I]**), EC bỏ chế độ tự động và chỉ làm theo yêu cầu của host. Có bốn nhóm, mỗi nhóm 22 byte (thanh ghi `00h–15h`) và một byte kích hoạt. Ghi 1 để chạy; EC xóa về 0 khi xong **[V]**:
+
+| Dữ liệu (XDATA) | Byte kích hoạt | Hàm | Chiều | Dùng trong driver Linux |
+|---|---|---|---|---|
+| 0x9150–0x9165 | 0x9166 | 0xB51C | đọc từ chip LED về XDATA | không |
+| 0x9170–0x9185 | 0x9186 | 0xB54E | ghi ra chip LED | LED phải |
+| 0x9190–0x91A5 | 0x91A6 | 0xB580 | đọc từ chip LED về XDATA | không |
+| 0x91B0–0x91C5 | 0x91C6 | 0xB5B2 | ghi ra chip LED | LED trái |
+
+Mỗi lần kích hoạt nhóm ghi, EC gửi đủ 22 byte, kể cả byte host chưa đặt (bằng 0 sau reset EC).
+
+Ở chế độ tự động, LED chạy theo AC và mức pin (ngưỡng 16 % và 97 %).
+
+### 5.8 EC tự ghi flash của chính nó
+
+Ba đường dưới đây chạy trong firmware gốc, không qua `ifu`. Đã đọc mã 8051 của cả ba. `0xEB38` và `0xDF8C` còn được đối chiếu với kết quả Ghidra; đường lúc khởi động thì không.
+
+| Đường | Kích hoạt | Tác dụng |
+|---|---|---|
+| Lúc khởi động, `0x0426–0x043F` | byte flash `0x4D` khác 0 (file hãng là `7Fh`) | gửi lệnh ghi `00h` tới địa chỉ `40 00 4D` **[V]**, tức file offset 0x4D **[I]** |
+| Crash dump, `0xEB38` | XDATA `0x9564` khác 0, đặt tại `0xA104` | xóa 20 khối × 0x400 từ `0x1B000` đến hết `0x1FFFF`, rồi ghi dữ liệu tại `0x1B000`, `0x1D000` và header `CRA:` tại `0x1FE00` **[V]**. Có vẻ là nhật ký lỗi của CPU AMD **[I]** |
+| Hộp thư, `0xDF8C` | XDATA `0x96F0`, kiểm tra ở mỗi vòng lặp chính (`0xA2DC`) | `DDh` xóa sector tại địa chỉ `0x96F2:0x96F3:0x96F4`. `EEh` đọc flash vào XDATA **[V]** |
+
+> **Cảnh báo:** hộp thư không kiểm tra địa chỉ. Sau reset EC, ba byte địa chỉ bằng 0, nên chỉ cần ghi `DDh` vào `0x96F0` là EC xóa sector chứa vector reset. Ánh xạ sang host `0xD6F0` là **[I]**. Đây là lý do của quy tắc 9.
+
+- Không đặt mã patch vào `0x1B000–0x1FFFF`.
+- Khi so dump với file hãng, xét riêng 0x4D và `0x1B000–0x1FFFF`. Khác biệt ở chỗ khác cần được giải thích trước khi dùng dump.
+- Các hàm ghi flash (`0x8162–0x8C34`) được `0xE1ED` chuyển sang RAM để chạy, với địa chỉ nằm cứng trong lệnh gọi. Dời chúng sẽ làm hỏng việc ghi flash **[I]**.
+
+---
+
+## 6. Tái lập phân tích
+
+### 6.1 Kiểm tra bản gốc và tách bank
+
+Chạy từ thư mục dự án trong cùng shell. Dừng nếu bất kỳ bước nào lỗi. Hai script Python chỉ dùng thư viện chuẩn. `verify_stock.py` kiểm SHA-256 của 17 đường dẫn đã liệt kê, 18 APCB (độ dài, checksum, bản sao, token), dấu hiệu từng bản RAM, UMA và Azalia trong StdDefaults, cặp slot A/B và cặp PEI của từng ROM. File ngoài danh sách không được kiểm tra. Không dùng công cụ này để xác nhận bản mod, dump riêng hay trạng thái máy.
+
+```sh
+python3 tools/verify_stock.py
+EC=ec/ITE_Eii_00_AS01_A_V02001B.T6.bin
+python3 tools/ec8051.py "$EC" check
+python3 tools/ec8051.py "$EC" func A5D4
+python3 tools/ec8051.py "$EC" xref 91D1
+python3 tools/ec8051.py "$EC" calls A5D4
+WORK=$(mktemp -d /tmp/as01.XXXXXXXX)
+python3 tools/ec8051.py "$EC" split "$WORK/ec"
+cp ec/ifu.efi "$WORK/ifu.efi"
+for ram in 16G 32G 64G; do
+  cp bios/"$ram"/E.AS01* "$WORK/$ram.rom"
+done
+```
+
+- Chạy `python3 -B tools/test_firmware.py` và `python3 -B -O tools/test_firmware.py` sau khi sửa công cụ. Kiểm thử chạy trên dữ liệu trong RAM và file tạm, gồm cả sai hash, sai bản RAM, sai checksum, bản sao lệch, slot lệch, sai bank, bảng ngắt và từ chối ghi đè.
+- `check` trên EC gốc cho 1241 điểm vào, 34026 byte mã được duyệt, 56170 byte khác FFh. Khoảng 22,5 KB còn lại là dữ liệu hoặc mã chưa duyệt tới. Đây là kiểm tra bố cục giới hạn. Không kiểm tính đúng của bản patch, checksum EC hay an toàn khi nạp.
+- `func` đi theo nhánh trực tiếp, có thể gộp cả hàm được nhảy tới. `calls` tính cả LJMP/AJMP. `calls A5D4` trả về `0:A28A` tại `A2B4`. Cùng lệnh có thể xuất hiện ở nhiều điểm vào. Đối chiếu theo bank và PC. Bank 1 dùng `1:ADDR`.
+- `xref` tìm `MOV DPTR,#addr` trong mã đã duyệt, rồi in thêm dòng `unreached bytes` cho chuỗi byte trùng ở nơi khác. Phải xem các dòng này trước khi kết luận "không có tham chiếu". `calls` chỉ liệt kê lệnh gọi và nhảy trực tiếp. Hàm được gọi qua bảng ngắt hoặc bảng con trỏ (0x2A48, 0x2CCB, 0x3664) không hiện caller của đường đó, ví dụ `calls 0117` không in gì. Kết quả rỗng không chứng minh mã chết. Vẫn có thể sót nhảy gián tiếp, địa chỉ tính qua DPL/DPH hoặc `INC DPTR`. Lệnh nạp DPTR chưa chứng minh thao tác đọc hay ghi XDATA.
+- `split` tạo hai ảnh phân tích 64 KiB, thay vector reset, thunk và bảng switch, thêm mã giả từ `0x5000`. Không dùng các byte, luồng khởi động hay caller nhân tạo này để patch. Công cụ từ chối ghi đè file có sẵn hoặc dùng vùng đã có dữ liệu cho mã giả.
+
+### 6.2 REA và Ghidra
+
+[REA](https://github.com/morluto/rea) 7.2.0, Node 24.24.0, Ghidra 12.2, JDK 25. Node 22.18.0 bị CLI từ chối. Nếu máy có Node cũ hơn, tải bản 24 từ [nodejs.org/dist](https://nodejs.org/dist/), đối chiếu `SHASUMS256.txt`, rồi thêm thư mục `bin` vào đầu PATH của shell đang dùng. Chạy trong thư mục tạm đã tạo ở trên. Các lệnh chỉ phân tích file.
+
+```sh
+(
+  set -e
+  cd "$WORK"
+  export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
+  export GHIDRA_INSTALL_DIR=/opt/homebrew/opt/ghidra/libexec
+  export REA_GHIDRA_STARTUP_TIMEOUT_MS=600000
+  npx -y rea-agents@7.2.0 doctor --provider ghidra
+  for b in 0 1; do
+    npx -y rea-agents@7.2.0 decompile-all "$WORK/ec/bank$b.bin" --target-format raw-binary \
+      --architecture 8051 --entry-point 0x0 --provider ghidra --output "$WORK/dec$b" --json > "ec$b.json"
+  done
+  npx -y rea-agents@7.2.0 decompile-all "$WORK/ifu.efi" --provider ghidra --output "$WORK/ifu" --json > ifu.json
+  for ram in 16G 32G 64G; do
+    npx -y rea-agents@7.2.0 inspect-uefi-firmware "$WORK/$ram.rom" --max-depth 5 --json --full-output > "$ram-map.json"
+    npx -y rea-agents@7.2.0 inspect-uefi-nvram "$WORK/$ram.rom" --json --full-output > "$ram-nv.json"
+  done
+)
+```
+
+Đối chiếu SHA-256 trong `subject.identity` của kết quả REA với file đầu vào. Các tiền tố Evidence ID dưới đây ghi nhận lần rà soát này. Lần chạy mới có thể sinh ID khác.
+
+| Nguồn | Evidence ID (tiền tố) | Đã đối chiếu và giới hạn |
+|---|---|---|
+| EC split 0 / 1 | `ev_0bb6dedf0c1c` / `ev_9f0fe28783b7` | Chạy lại sau khi thêm bảng ngắt. 1538 / 786 file hàm, có mã chung và mã giả. Đối chiếu 0xDF8C, 0x8C35, 0x8C50, 0x2951, 0xE1DC, 0xEB38 với 8051 gốc |
+| ifu.efi | `ev_3ba9fdc5b3d0` | Tái dùng decompile đúng SHA-256, xem 0x4CE0, 0x43D0, 0x422C. Chưa chạy tiện ích |
+| NVRAM 16G | `ev_6eece4d9e8ed` | StdDefaults, offset và độ dài AmdSetupPHX. GUID đối chiếu IFR |
+| UEFI 64G | `ev_afadfce74dc6` | REA báo 16 MiB đầu chưa parse ở lớp flash. Dùng thêm UEFIExtract và byte gốc để kiểm APCB |
+
+### 6.3 BIOS
+
+`iasl` có trong Homebrew `acpica`. Hai công cụ còn lại tải từ GitHub, không nằm trong PATH; kiểm tra SHA-256 của file thực thi rồi thêm vào PATH:
+
+| Công cụ | Nguồn | SHA-256 file thực thi |
+|---|---|---|
+| UEFIExtract 0.40.0 | [LongSoft/UEFITool](https://github.com/LongSoft/UEFITool/releases/tag/0.40.0), `universal_mac` | `7efee6f2f5656c41aaa84ace6b2d93050849236d9b25af51da89ba5aa133f283` |
+| IFRExtractor-RS 1.6.1 | [LongSoft/IFRExtractor-RS](https://github.com/LongSoft/IFRExtractor-RS/releases/tag/v1.6.1), `macos` | `4eb297a09c460ca6c6fb57e5435101994488d285e2a4c15cd2906e47df627ee8` |
+
+**Chỉ dùng bản copy thật.** UEFIExtract ghi kết quả cạnh đầu vào. Không trỏ symlink về thư mục hãng.
+
+```sh
+(
+  set -e
+  cd "$WORK"
+  for ram in 16G 32G 64G; do
+    UEFIExtract "$ram.rom" all > "$ram.log" 2>&1
+    mkdir "$ram"
+    for mod in Setup CbsSetupDxePHX AmdPbsSetupDxe AodDxe; do
+      src=$(find "$ram.rom.dump" -path "*5C60F367*/* $mod/1 PE32 image section/body.bin")
+      cp "$src" "$ram/$mod.efi"
+      (cd "$ram" && ifrextractor "$mod.efi" all)
+    done
+    cp "$(find "$ram.rom.dump" -path "*C118F50D*/0 Raw section/body.bin")" "$ram/DSDT.aml"
+    (cd "$ram" && iasl -d DSDT.aml)
+  done
+)
+```
+
+---
+
+## 7. Hướng dẫn theo loại mod
+
+Chưa mục nào được thử trên máy thật. Không suy mức an toàn từ thứ tự bảng. Thao tác lúc chạy vẫn có thể ảnh hưởng nhiệt, sạc hoặc gây ghi lâu dài ở lần boot sau.
+
+| Mục tiêu | Vị trí | Cách làm và rủi ro |
+|---|---|---|
+| Giới hạn sạc / bypass | XDATA 0x91D1 | Đối chiếu driver, model và phiên bản EC. Xem cả hai điều kiện ở mục 5.6 |
+| Quạt tùy chỉnh | XDATA 0x91C8, 0x1804 | Chưa xác minh đường ghi PWM từ host. Giữ tự động, xem mục 5.5 |
+| LED | XDATA 0x9187 và hai nhóm ghi ở mục 5.7 | Không cần flash. Chỉ ghi đúng dải ở quy tắc 9 |
+| Dung lượng VRAM | EC RAM 0x9F/0xA0 | BIOS có thể ghi APCB và reset. Danh sách IFR không bảo đảm tương thích từng bản RAM. Reset EC xóa giá trị về 0. Xem mục 4.6 |
+| Giới hạn điện, cài đặt CBS | biến `AmdSetupPHX` | Ghi biến UEFI. Backup biến trước. Sai có thể không khởi động được |
+| Đường cong quạt mặc định, dòng sạc | EC 0xA5D4, 0xABCB | Patch image EC. Hỏng thì cần cách nạp EC bên ngoài |
+| Logo | FFS 0x1000108, mục 4.3 | Giữ cấu trúc FV, FFS, section và BMP. Giải nén lại để kiểm tra |
+| Mở menu ẩn | IFR của Setup, dữ liệu AMITSE | Trong DXE FV nén và vùng ký: phá chữ ký capsule |
+| Sửa ACPI/DSDT | file `C118F50D` | Như trên. Nên thử trước bằng cách override DSDT/SSDT từ hệ điều hành |
+| Cấu hình RAM (APCB) | mục 4.2 | Sửa đủ bản sao, tính lại checksum. Rủi ro không khởi động được cao nhất |
+
+### Quy trình patch EC
+
+1. Kiểm tra SHA-256 của file gốc, copy ra nơi khác.
+2. Đọc hàm bằng `func`, tìm nơi gọi bằng `calls`, xem xung đột bằng `xref`.
+3. Ưu tiên sửa hằng số tại chỗ, giữ nguyên độ dài lệnh. Không dùng `0x1B000–0x1FFFF` (mục 5.8). Trước khi thêm mã phải xác minh vùng FFh không được dùng, đúng bank, đủ chỗ, không cắt lệnh và bảo toàn thanh ghi, cờ, stack. `LJMP` không đổi bank.
+4. Kích thước file phải giữ đúng 131072 byte. Không động vào đường nạp lại EC bằng phần mềm, gồm:
+   - toàn bộ vùng chung `0x0000–0x4FFF`: header, vector, xử lý ngắt, main, dispatcher, nhận lệnh port 66h, đổi bank, thunk, hàm trợ giúp Keil và bảng `0x3980`;
+   - ở bank 0: khối ghi flash `0x800C–0x8C96`, `0xE1ED–0xE285` (chép mã flash sang RAM), và đường vào thứ hai `0xDDBC–0xDECE`, `0xFADA–0xFB37`.
+
+   Mã quạt, sạc và LED ở mục 5.5–5.7 nằm ngoài các vùng này.
+
+   Patch ở chỗ khác vẫn có thể chặn đường này nếu làm treo vòng lặp chính. Khi đó chỉ còn cách nạp ngoài.
+5. Chạy `check` và disassemble lại các nhánh bị ảnh hưởng. Với `cmp -l goc.bin mod.bin`, vị trí bắt đầu từ **1**, giá trị byte là **bát phân**. So mọi khác biệt với danh sách offset và byte được phép. Dừng nếu có thay đổi ngoài dự kiến.
+6. Xác nhận bản patch vẫn trả lời lệnh `80h`. Nếu không, BIOS có thể treo khi khởi động (mục 4.6).
+
+### Quy trình patch BIOS
+
+1. Chọn đúng ROM theo RAM, kiểm tra hash. Tốt nhất là patch lên dump của chính máy đó.
+2. Xác định vùng ký và số bản sao (mục 4.2, 4.3).
+3. Patch, tính lại checksum (APCB, FFS, FV) và nén lại nếu cần.
+4. Mở lại bằng UEFIExtract, so log, vùng ký, checksum và từng module sau giải nén. Nếu có lỗi parse mới, thay đổi ngoài dự kiến hoặc chữ ký mất hiệu lực, dừng trước khi nạp. Checksum đúng không khôi phục chữ ký.
+5. Kiểm tra trạng thái PSB trên máy thật trước khi nạp.
+
+---
+
+## 8. Phục hồi
+
+- **BIOS hỏng:** nạp lại dump gốc vào chip SPI 32 MiB bằng programmer ngoài. Cấu trúc slot A/B có thể tự cứu một số lỗi PSP/AGESA **[I]**, nhưng không bao gồm FV chính (mục 4.2). Không trông vào nó.
+- **EC hỏng.** Không tìm thấy nguyên ảnh EC 131072 byte hoặc chuỗi `ITE EC-V` trong ba ROM hay 3228 file `body.bin` trên mỗi ROM sau `UEFIExtract all` **[V]**. Phép tìm không loại trừ ảnh khác phiên bản, bị chia nhỏ hoặc chưa giải nén. Không dựa vào flash BIOS để cứu EC. EC có vẻ dùng flash bên trong chip (header của `FEC64.NSH` ghi "eFlash") **[I]**, nên programmer SPI thông thường có thể không cứu được. Cách nạp ngoài cho EC trên board này: **[U]**. **Tìm ra cách này trước khi flash EC mod đầu tiên.**
+
+---
+
+## 9. Việc còn mở
+
+- Trạng thái fuse PSB, model và điện áp chip SPI, mã chính xác của chip EC (cần máy thật).
+- `AmdSpiRomProtect*` khóa vùng nào và lúc nào; AFU có từ chối ROM có chữ ký capsule hỏng không.
+- Dữ liệu hiển thị menu của AMITSE.
+- Phần mềm nào ghi EC RAM 0x9F/0xA0. Khởi động lại, tắt máy hoặc ngủ có làm reset EC không.
+- Ánh xạ I2EC của host cho cả dải `0x90xx–0x97xx`, và phần mềm nào dùng hộp thư `0x96F0`.
+- Địa chỉ PWM từ host, giá trị cảm biến khi giao dịch SMBus lỗi, tải của PWM 0x1803 và 0x1807.
+- Xác nhận charger BQ24780S và điện trở đo dòng, hành vi bypass khi pin 0%, ý nghĩa APCB token `0xB331378E`.
+- Nguồn chuỗi DMI "AYANEO"; bảng xử lý nút bấm và bàn phím trượt trong EC.
