@@ -4,13 +4,13 @@ Tài liệu nền cho việc patch, sửa lỗi và mod firmware của AYANEO Sl
 
 Mức độ tin cậy của mỗi thông tin:
 
-- **[V]** (verified) dựa trên byte, mã máy hoặc kết quả công cụ trên file trong repo. Có thể là kết quả phân tích trước đây. Cần đối chiếu lại phần định sửa.
+- **[V]** (verified) dựa trên byte, mã máy hoặc kết quả công cụ trên file trong repo. Có thể là kết quả phân tích trước đây. Cần đối chiếu lại phần định sửa. **[V, dump]** nghĩa là đọc từ dump BIOS 32G hoặc dump EC của một máy thật; dump không nằm trong repo và máy khác có thể khác.
 - **[I]** (inferred) là suy luận từ bằng chứng, chưa chứng minh.
 - **[U]** (unknown) là phần chưa biết. Không được coi là đúng khi viết patch.
 
 Dòng không có nhãn: lấy từ mã, công cụ hoặc tài liệu hãng nhưng chưa được đối chiếu độc lập. Đọc lại byte hoặc mã trước khi dựa vào đó để patch.
 
-Toàn bộ là phân tích tĩnh. **Chưa có gì được flash hay thử trên máy thật.** [V] trên file chỉ áp dụng cho đúng SHA-256 ở mục 2. Offset file bắt đầu từ 0. Khoảng `[a, b)` kết thúc ngay trước b. Phân biệt offset file, CODE theo bank, XDATA, offset EC RAM và cổng I/O của host.
+Phân tích tĩnh, cộng dump BIOS (bản 32G) và dump EC từ máy thật. **Chưa có gì được flash hay thử ghi trên máy thật.** [V] trên file chỉ áp dụng cho đúng SHA-256 ở mục 2. Offset file bắt đầu từ 0. Khoảng `[a, b)` kết thúc ngay trước b. Phân biệt offset file, CODE theo bank, XDATA, offset EC RAM và cổng I/O của host.
 
 **Bắt đầu bằng `python3 tools/verify_stock.py` từ thư mục dự án.** Dừng nếu lỗi. Xem phạm vi kiểm tra ở mục 6. Không chạy BAT, EFI hoặc NSH để kiểm tra file.
 
@@ -20,9 +20,9 @@ Toàn bộ là phân tích tĩnh. **Chưa có gì được flash hay thử trên
 
 1. **Không sửa file gốc của hãng.** Copy ra nơi khác, patch bản copy, giữ bản gốc để diff. Đối chiếu hash ở mục 2 trước khi bắt đầu. Với dump riêng, lưu SHA-256 riêng, kiểm tra lại bố cục và từng bản sao trước khi áp dụng offset.
 2. **Không flash khi người dùng chưa yêu cầu rõ ràng.** Flash sai có thể làm máy không khởi động được.
-3. **Phải có đường cứu trước khi flash bản mod:** dump SPI 32 MiB của chính máy đó (đọc hai lần, hash phải trùng), dump EC, và có programmer ngoài. Giữ riêng hai lần đọc EC, so kích thước và hash. Xác minh programmer hỗ trợ đúng chip, điện áp và cách phục hồi từng loại. Dump có thể chứa NVRAM, SMBIOS và serial riêng **[I]**. Giữ kín. Hash trùng chưa loại trừ hai lần đọc sai giống nhau. Dump EC của máy đang chạy tốt **có thể khác file hãng** ở các vùng EC tự ghi (mục 5.8). Không kết luận dump hỏng chỉ vì khác hash file hãng. Script và cách đánh giá dump ở mục 3.
+3. **Phải có đường cứu trước khi flash bản mod:** dump SPI 32 MiB của chính máy đó (đọc hai lần, hash phải trùng), dump EC, và có programmer ngoài. Giữ riêng hai lần đọc EC, so kích thước và hash. Xác minh programmer hỗ trợ đúng chip, điện áp và cách phục hồi từng loại. Dump BIOS chứa NVRAM và **khóa sản phẩm Windows** của máy (mục 4.1) **[V, dump]**. Giữ kín, không commit, không in khóa ra log. Hash trùng chưa loại trừ hai lần đọc sai giống nhau. Dump EC của máy đang chạy tốt **có thể khác file hãng** ở các vùng EC tự ghi (mục 5.8). Không kết luận dump hỏng chỉ vì khác hash file hãng. Script và cách đánh giá dump ở mục 3.
 4. **Đúng bản RAM.** Hãng cảnh báo flash nhầm bản 16G/32G/64G thì máy không khởi động được.
-5. **Patch BIOS phải sửa đủ mọi bản sao** (mục 4.2) và tính lại checksum. Sửa một bản sao là lỗi.
+5. **Patch BIOS phải sửa đủ mọi bản sao** (mục 4.2) và tính lại checksum từng bản. Sửa một bản sao là lỗi. Trên dump máy thật, các bản sao có thể khác nhau: sửa từng bản riêng, không chép byte từ bản này sang bản kia.
 6. **Mỗi patch phải có:** offset, byte cũ, byte mới, lý do, mức tin cậy. Ghi rõ bản RAM, SHA-256 đầu vào và đầu ra. Script phải kiểm tra kích thước, hash và toàn bộ byte cũ trước khi tạo file mới. Dừng nếu sai hoặc đích đã tồn tại.
 7. **Mỗi lần chỉ đổi một thứ**, và ưu tiên cách không cần flash (mục 7).
 8. Không flash file do `tools/ec8051.py split` tạo ra. File đó chỉ để phân tích.
@@ -57,7 +57,7 @@ Nguồn: `bios/` lấy từ gói hãng `AS01-BIOS-20240606-CN` (thư mục `AYAN
 
 - Thư mục `ec/` giữ đúng bố cục gốc USB của hãng: `FEC64.NSH`, `EFI/BOOT/Startup.nsh` và `EFI/BOOT/BootX64.efi`.
 - Readme của hãng: bản EC này thêm tính năng **bypass power supply** (cấp điện thẳng, không qua pin).
-- Phiên bản EC đọc từ mã: `0.1B.1`, build `2024-06-27 11:58:43` **[V]**.
+- Phiên bản EC đọc từ mã: `0.1B.1`, build `2024-06-27 11:58:43` **[V]**. Máy đã dump chạy đúng bản này (mục 5.9), nên phân tích EC ở mục 5 áp dụng nguyên cho máy đó **[V, dump]**.
 
 Cả 17 file hãng trong repo có trong [stock.sha256](tools/stock.sha256), gồm cả bootloader EFI và script. Hash ghi nhận bộ file hiện có, không chứng thực nguồn tải.
 
@@ -66,7 +66,7 @@ Cả 17 file hãng trong repo có trong [stock.sha256](tools/stock.sha256), gồ
 - Phần comment đầu `FEC64.NSH` ghi `EC_AB08_V8_3_0_0_59.bin`, 2023/12/02. Đây là comment cũ của dự án khác. Lệnh bên dưới vẫn flash đúng file AS01.
 - Chuỗi `INTEL ADL` trong EC là phần sót lại từ template; ngày giờ đi kèm là thật.
 - BIOS chứa một image EC Microchip ở 0x81000, có vẻ sót lại từ board tham chiếu AMD **[I]**. EC thật của máy là ITE.
-- Không thấy chuỗi ASCII `AYANEO` trong ba file ROM thô **[V]**. Nguồn của chuỗi DMI trên máy: **[U]**.
+- Không thấy chuỗi ASCII `AYANEO` trong ba file ROM thô **[V]**. Chuỗi DMI `AYANEO`, `SLIDE`, `AS01` nằm trong bảng SMBIOS tĩnh ở DXE FV nén, file `DAF4BF89-CE71-4917-B522-C89D32FBC59F` **[V]**.
 
 ---
 
@@ -112,11 +112,11 @@ Hành vi của `ifu.efi`, đọc từ mã decompile:
   - `FE`/`FC` được gửi trước lệnh gọi `0x5AFE → 0x9F4C` ở cuối chương trình **[V]**. `0x9F4C` có vẻ là bước đóng file, nên thiếu `/j` thì EC reset trước và file có thể bị cụt **[I]**.
   - `/k` bỏ lệnh `AE` gửi tới port `64h` **[V]**.
   - Tham số đầu là tên file thay vì `/S` thì chương trình đi vào nhánh **flash**. Không để ảnh EC trên USB dùng để dump.
-  - Khả năng đọc đủ và trở lại bình thường trên AS01: **[U]**, chưa ai chạy.
+  - Trên AS01 thật, `/S 128 /j /k` đọc đủ 131072 byte, file không bị cụt **[V, dump]**. Lần đọc thứ hai chạy được ngay trong cùng phiên, nên sau `FC` EC đã nhận lại lệnh `DC` **[I]**. Quạt, sạc và bàn phím sau khi dump: **[U]**, chưa kiểm riêng.
 
 ### Dump từ máy thật
 
-Chỉ chạy khi người dùng yêu cầu. **Chưa script nào được chạy trên phần cứng thật.** Lưu dump ngoài repo.
+Chỉ chạy khi người dùng yêu cầu. `dump_bios_windows.bat` đã chạy đúng trên một máy 32G **[V, dump]**. `dump_ec.nsh` cũng đã đọc đúng EC, hai lần giống hệt nhau **[V, dump]**. Script Linux chưa chạy trên phần cứng thật. Lưu dump ngoài repo.
 
 | Script | Chạy ở đâu | Tác dụng |
 |---|---|---|
@@ -124,14 +124,16 @@ Chỉ chạy khi người dùng yêu cầu. **Chưa script nào được chạy 
 | [dump_bios_linux.sh](tools/dump_bios_linux.sh) `spi [chip]` | PC khác có CH341A | đọc chip SPI hai lần, hai lần phải trùng |
 | `dump_bios_linux.sh info` | Slide, Linux | DMI, ACPI, biến UEFI, 256 byte EC RAM. Không dump BIOS |
 | `dump_bios_linux.sh compare A B` | máy bất kỳ | so hai dump BIOS. Vẫn trả mã 0 khi có dòng `OUTSIDE NVRAM` |
-| [dump_ec.nsh](tools/dump_ec.nsh) | Slide, UEFI Shell | `mm 66 DD` hai lần như script hãng, rồi `ifu /S 128 /j /k`. Mỗi lần chạy đọc một lần: `ec1.bin`, rồi `ec2.bin` |
+| [dump_ec.nsh](tools/dump_ec.nsh) | Slide, UEFI Shell | `mm 66 DD` hai lần như script hãng, rồi `ifu /S 128 /j /k`. Đọc hai lần trong một lần chạy: `ec1.bin`, chờ một phím, rồi `ec2.bin` |
+| [dump_ec_startup.nsh](tools/dump_ec_startup.nsh) | USB dump EC | tự gọi `dump_ec.nsh` khi boot. Copy thành `EFI/BOOT/Startup.nsh` |
 
-- `/O` có mô tả "Save current ROM image to file" trong chuỗi của AFU **[V]**. Khả năng đọc đủ 32 MiB trên máy: **[U]**.
+- `/O` có mô tả "Save current ROM image to file" trong chuỗi của AFU **[V]**. Trên máy thật nó đọc đủ 32 MiB, hai lần giống hệt nhau **[V, dump]**.
 - Hai lần đọc AFU chỉ nên lệch trong `[0xC1000, 0x121000)` và `[0x19B0000, 0x1A00000)` **[I]**. Hai lần đọc bằng programmer khi máy tắt phải giống hệt.
+- **So dump với ROM hãng đúng bản RAM.** Ngoài hai vùng trên, `compare` còn báo `OUTSIDE NVRAM` ở APCB `0x525000` và vùng APOB `[0x537000, 0x577000)`. Cả hai do máy tự ghi (mục 4.2) **[V, dump]**. Khác biệt ở chỗ khác cần được giải thích.
 - Không dùng `flashrom -p internal`: hỗ trợ Phoenix chưa xác minh, và nó có thể dò cổng EC.
-- **USB dump EC** (FAT32) chỉ chứa `EFI/BOOT/BootX64.efi`, `ifu.efi` và `dump_ec.nsh`. Không copy `Startup.nsh`, `FEC64.NSH` hay file `.bin`. Boot USB, gõ `fs0:` (hoặc đúng ổ USB), rồi `dump_ec`.
+- **USB dump EC** (FAT32) chỉ chứa `EFI/BOOT/BootX64.efi`, `ifu.efi`, `dump_ec.nsh`, và `EFI/BOOT/Startup.nsh` chép từ `tools/dump_ec_startup.nsh` nếu muốn tự chạy. Không copy `Startup.nsh` của hãng, `FEC64.NSH` hay file `.bin`. Bản tự chạy bắt đầu đọc sau đếm ngược của shell, bấm ESC để bỏ qua. Không có `Startup.nsh` thì gõ `fs0:` (hoặc đúng ổ USB), rồi `dump_ec`. `BootX64.efi` và `ifu.efi` không có chữ ký số **[V]**, nên Secure Boot đang bật nhiều khả năng sẽ chặn USB này **[I]**. Lưu BitLocker recovery key trước khi đổi Secure Boot. Dùng bảng phân vùng **MBR với một phân vùng FAT32**: USB dạng này đã boot và dump được. USB GPT do macOS format (phân vùng EFI rỗng đứng trước) không hiện trong menu boot; nguyên nhân **[U]**, có thể do GPT hoặc do Secure Boot. Trên macOS: `diskutil eraseDisk FAT32 ECDUMP MBR diskN`, lệnh này xóa cả ổ.
 - Dump BIOS trước khi dump EC. Trong lúc đọc, EC tắt ngắt và dừng vòng lặp chính (`0x0661`, `0x801B`) **[V]**, nên điều khiển quạt và sạc không được cập nhật. Các vòng chờ của `ifu` không có timeout **[V]**. Nếu treo, giữ nút nguồn; nội dung flash nhiều khả năng còn nguyên **[I]**. Gặp "EC ACK Fail" thì bỏ kết quả và không thử lại.
-- Dump EC đạt khi: đúng 131072 byte, hai lần đọc trùng SHA-256, và với EC `00 1B 01` thì lệnh sau không in gì. Lệnh bỏ qua `0x4D` và `0x1B000–0x1FFFF` (mục 5.8). In nhiều dòng nghĩa là khác phiên bản hoặc đọc sai vùng.
+- Dump EC đạt khi: đúng 131072 byte, hai lần đọc trùng SHA-256, và với EC `00 1B 01` thì lệnh sau không in gì. Lệnh bỏ qua `0x4D` và `0x1B000–0x1FFFF` (mục 5.8). In nhiều dòng nghĩa là khác phiên bản hoặc đọc sai vùng. Kết quả trên máy thật ở mục 5.9.
 
 ```sh
 cmp -l ec/ITE_Eii_00_AS01_A_V02001B.T6.bin ec1.bin |
@@ -150,18 +152,28 @@ cmp -l ec/ITE_Eii_00_AS01_A_V02001B.T6.bin ec1.bin |
 | 0x0020000 | EFS (bảng con trỏ firmware của AMD) |
 | 0x0073000 | retimer Parade PS8830 |
 | 0x0081000 | image EC Microchip (không phải EC của máy, **[I]**) |
-| 0x00C1000 / 0x00E1000 | PSP NVRAM / RPMC NVRAM |
+| 0x00C1000 (0x20000) / 0x00E1000 (0x40000) | NVRAM của fTPM / dữ liệu NV của PSP (RPMC NVRAM). Riêng từng máy |
 | 0x0121000 / 0x0122000 | PSP L1 và bản dự phòng |
 | 0x0123000–0x0124800 | các bảng ISH (chọn slot A/B) |
 | **0x0125000 / 0x0524000** | **slot A**: PSP L2 / BIOS L2 |
 | **0x05B4000 / 0x09B3000** | **slot B**: PSP L2 / BIOS L2 |
 | 0x1000000 (dài 0x9B0000) | FV chính. FV con chứa logo bắt đầu tại 0x1000090. DXE FV nén LZMA trong file `9E21FD93` ở 0x10D25C0 |
-| 0x19B0000 | vùng NV storage |
-| 0x19C0000 | NVRAM (NVAR, chứa StdDefaults) |
-| 0x19E0000 | NV storage |
+| **0x19B0000** (0x10000) | ROM hãng: toàn FFh. Máy thật: **khóa Windows OEM** (OA3/MSDM), khóa ở `0x19B0014`, 29 ký tự **[V, dump]**. Không phải vùng trống |
+| 0x19C0000 (0x20000) | kho NVAR thứ nhất. ROM hãng chỉ có StdDefaults ở đây |
+| 0x19E0000 (0x20000) | kho NVAR thứ hai. ROM hãng: toàn FFh (mục 4.7) |
 | **0x1A00000 / 0x1D00000** | PEI/recovery FV, hai bản giống hệt, mỗi bản 0x300000 |
 
-### 4.2 Các bản sao phải sửa đồng thời **[V]**
+Bảng vùng flash trong `SmiFlash` (PE32 giống nhau ở ba ROM, bảng tại file offset `0x5B0A`, mỗi mục `0x4A` byte) **[V]**. Ý nghĩa cờ **[I]**:
+
+| Cờ | Vùng |
+|---|---|
+| 0 (ghi thường) | ROM SIG `0x20000`, PSP L1 `0x121000`, ISH A `0x123000`, PSP L2A `0x125000`+0x3FF000, BIOS L2A `0x524000`+0x90000 |
+| 1 (có vẻ được giữ lại) | fTPM NVRAM `0xC1000`+0x20000, PSP NV DATA `0xE1000`+0x40000 |
+| 2 (dự phòng) | BACKUP REGION `0x5B4000`+0x48F000, PSP L1 backup `0x122000`, ISH B `0x124000` |
+
+### 4.2 Các bản sao phải sửa đồng thời
+
+Bảng này đúng cho ba ROM hãng **[V]**. Trên máy thật xem phần dưới.
 
 | Dữ liệu | Offset | Ghi chú |
 |---|---|---|
@@ -170,7 +182,17 @@ cmp -l ec/ITE_Eii_00_AS01_A_V02001B.T6.bin ec1.bin |
 | PEI FV | 0x1A00000, 0x1D00000 | 2 bản giống hệt |
 | Slot A / slot B (PSP L2 + BIOS L2, gồm cả APCB ở trên) | `[0x125000, 0x5B4000)` / `[0x5B4000, 0xA43000)` | giống hệt từng byte ở cả ba ROM |
 
-Sửa byte tại X trong slot A thì sửa cả X + 0x48F000. BIOS directory của cả hai slot cùng trỏ tới hai bản PEI FV ở trên. **FV chính (DXE, Setup, logo) chỉ có một bản**: slot A/B không cứu được lỗi ở vùng này **[I]**.
+Với **ROM hãng**, sửa byte tại X trong slot A thì sửa cả X + 0x48F000. BIOS directory của cả hai slot cùng trỏ tới hai bản PEI FV ở trên. **FV chính (DXE, Setup, logo) chỉ có một bản**: slot A/B không cứu được lỗi ở vùng này **[I]**.
+
+**Dump máy thật [V, dump].** Slot A và B không còn giống nhau. Máy chỉ ghi slot A, nên slot A có vẻ đang được dùng **[I]**:
+
+- APCB nhỏ đầu tiên (`0x525000`) được ghi lại, dài `0x348` thay vì `0x128`, checksum đúng. Có thêm nhóm `GNBG` trước `TOKN`, nên token UMA dời từ `+0x118` sang `+0x338`. Ba bản nhỏ còn lại và hai APCB lớn vẫn như file hãng.
+- `[0x537000, 0x577000)` (BIOS directory type `63h`) chứa khối `APOB` do máy ghi, có vẻ là dữ liệu khởi tạo RAM **[I]**. File hãng để FFh.
+- FV chính, hai bản PEI, EFS và các bảng ISH giống file hãng.
+
+**Vì vậy với dump:** đọc từng APCB, tìm token theo cấu trúc, sửa rồi tính lại checksum của riêng bản đó. Không dùng offset cố định, không chép theo X + 0x48F000.
+
+Cấu trúc APCB: header `0x80` byte, độ dài ở `+0x08`. Mỗi nhóm có header gồm chữ ký 4 byte, u16 id, u16 độ dài header, u16 version, u16, u32 kích thước. Bên trong là các type có header 16 byte. Nhóm `TOKN` (id `0x3000`) gồm các cặp token/giá trị u32; type 0/1/2/4 có vẻ là bool/u8/u16/u32 **[I]**.
 
 APCB lớn cũng có token `0x37B1F8CF` (0x529654, 0x9B8654) với giá trị 0x20 ở cả ba ROM. Đây **không phải** bản sao bị sót của giá trị UMA; đừng sửa theo.
 
@@ -179,15 +201,17 @@ Checksum APCB: byte tại `+0x10`, chọn sao cho tổng mọi byte trong độ 
 ### 4.3 Chữ ký và bảo vệ
 
 - **Aptio capsule** (RSA2048/SHA256) ở 0x125244C (16G), 0x1252414 (32G), 0x125242C (64G). UEFIExtract 0.40.0 báo cả `Signature: valid` và `Root signature: valid` trên ba ROM **[V]**. Vùng ký phủ gần hết ROM. **Sửa trong vùng ký làm hỏng chữ ký, và không có khóa riêng để ký lại.**
-- Ví dụ ngoài các `Signed range` của capsule **[V]** gồm FV logo `[0x1000090, 0x1020090)`, EFS `[0x20000, 0x21000)`, NV `[0x19B0000, 0x19C0000)` và vùng FFh `[0xA43000, 0x1000000)`. Kiểm tra log đúng ROM trước mọi thay đổi. Phạm vi này không chứng minh vùng trống dùng được hoặc AFU chấp nhận.
+- Ví dụ ngoài các `Signed range` của capsule **[V]** gồm FV logo `[0x1000090, 0x1020090)`, EFS `[0x20000, 0x21000)`, vùng khóa Windows `[0x19B0000, 0x19C0000)` (**không được ghi đè**) và vùng FFh `[0xA43000, 0x1000000)`. Kiểm tra log đúng ROM trước mọi thay đổi. Phạm vi này không chứng minh vùng trống dùng được hoặc AFU chấp nhận.
+- **Chữ ký capsule trên dump:** UEFIExtract báo `Signature: invalid`, `Root signature: valid`, vì vùng ký gồm cả NVRAM, APCB và APOB mà máy tự ghi **[V, dump]**. Máy đó vẫn khởi động, nên chữ ký này có vẻ không được kiểm lúc boot **[I]**. Điều này không nói gì về PSB, mã đã sửa, hay việc AFU có nhận ảnh đó không.
 - **Logo [V]** nằm trong FFS `7BB28B99-61BB-11D5-9A5D-0090273FC14D` tại `0x1000108`, dài `0x45F`. Section GUID-defined tại `0x1000120`, dữ liệu LZMA `[0x1000138, 0x1000567)`. Sau giải nén, bỏ header raw 4 byte mới tới BMP 1920×1080, 4 bpp. Ghi BMP trực tiếp vào đầu FV sẽ phá header. Cảnh báo `IMG-012` tại `0x1000090` đã có trên cả ba bản gốc.
 - AFU hoặc BIOS nhiều khả năng từ chối ROM mod (có `SecSMIFlash`, `SecFlashUpdDXE`), khi đó cần programmer ngoài **[I]**.
 - **PSB (Platform Secure Boot): bằng chứng trái chiều, trạng thái fuse trên CPU [U].**
   - Nghiêng về có dùng: BIOS directory có khóa công khai RTM type 05h (0x524400, 0x9B3400), và khóa này ghi mục đích sử dụng `8h (platform secure boot)` **[V]**.
   - Nghiêng về không dùng: không có mục chữ ký RTM type 07h **[V]**.
   - Tác động phụ thuộc vùng được xác thực và cấu hình máy **[U]**. Không suy ra máy có khởi động được từ riêng chữ ký capsule. **Phải kiểm tra trên máy thật trước khi mod.**
-- `AmdSpiRomProtectDxe` (hàm tại 0x82C) đọc 16 byte từ `0xFEC10000`. Nếu có byte khác FFh, nó ghi `06h` vào `0xFEC10009` và xóa bit 22–23 của `[0xFEC10000]` **[V]**. Đây có vẻ là bước khóa thanh ghi bảo vệ ROM của SPI controller **[I]**. Vùng bị khóa, thời điểm chạy và phần PEI: **[U]**.
-- Điện áp, model và vị trí chip SPI: **[U]**. Đọc mã trên chip trước khi kẹp programmer; nhầm 3.3 V với 1.8 V có thể làm hỏng chip.
+- `AmdSpiRomProtectDxe` đăng ký hàm `0x82C` chạy ở **ReadyToBoot** **[V]**. Hàm đọc 16 byte từ `0xFEC10000`; nếu có byte khác FFh, nó ghi `06h` vào `0xFEC10009` và xóa bit 22–23 của `[0xFEC10000]` **[V]**. Có vẻ để chặn lệnh ghi SPI `06h` và khóa thanh ghi **[I]**. Module không đặt dải địa chỉ nào. `AmdSpiRomProtectPei` chỉ gọi một dịch vụ PEI rồi thoát, không khóa gì **[V]**.
+- `SmiFlash`, `FlashDriverSmm` và `PrepareWhiteListSmm` có chuỗi "AMD rom armor" **[V]**. ROM Armor có đang bật không: **[U]**. Nếu bật, ghi SPI từ hệ điều hành có thể bị chặn **[I]**.
+- Điện áp, model và vị trí chip SPI: **[U]**. `FlashDriver` hỗ trợ chip của nhiều hãng nên không giúp đoán được. Đọc mã trên chip trước khi kẹp programmer; nhầm 3.3 V với 1.8 V có thể làm hỏng chip.
 
 ### 4.4 Khác biệt giữa ba bản RAM **[V]**
 
@@ -214,7 +238,7 @@ Byte hex dùng để đối chiếu. Ý nghĩa từng trường **[U]**. Không 
 
 Default UMA không chỉ nằm trong APCB: `CbsBasePeiPHX`, `CbsBaseDxePHX`, `CbsSetupDxePHX`, `CbsSetupSmmPhx` và biến `AmdSetupPHX` trong StdDefaults (0x19C0000) cũng đổi theo. Chỉ sửa APCB thì default của Setup sẽ lệch với APCB.
 
-Token nằm ở APCB+0x118, giá trị u32 ở APCB+0x11C. Token `0xB331378E` ở APCB+0x120 cũng khác nhau, ý nghĩa **[U]**.
+Trong ROM hãng, token nằm ở APCB+0x118, giá trị u32 ở APCB+0x11C. Token `0xB331378E` ở APCB+0x120 cũng khác nhau, ý nghĩa **[U]**.
 
 ### 4.5 Module quan trọng
 
@@ -231,6 +255,7 @@ Token nằm ở APCB+0x118, giá trị u32 ở APCB+0x11C. Token `0xB331378E` �
 | OEMECPei | `B1BE2060-4EF0-49ED-AD8A-2F7230573034` | **stub rỗng**: entry point chỉ `xor eax,eax; ret` **[V]** |
 | ScreenRotation | `CCF9768E-73A0-45A9-BA1D-0C56818E3A3A` | xoay màn hình (biến `ScreenRotationPolicy`) |
 | SmiFlash / SecSMIFlash | `BC327DBD-…` / `3370A4BD-…` | flash qua SMI |
+| OA3 / OA3_SMM | `76D5CF91-0C55-434E-97C2-D2825C82E610` / `8434DA1F-5CEB-402E-A93C-038CBE0F3F0E` | tham chiếu `0xFF9B0000` và `MSDM` **[V]**, có vẻ tạo bảng MSDM từ khóa Windows ở `0x19B0000` **[I]** |
 | DSDT | `C118F50D-391D-45F4-B3D3-11BC931AA56D` | ACPI chính, kèm hơn 50 SSDT |
 
 ### 4.6 `OEMGfxUMASizeDxe`: EC điều khiển kích thước VRAM **[V, đọc từ mã]**
@@ -264,11 +289,19 @@ Reset EC xóa cặp byte này về 0 (mục 5.2) **[V]**. EC không bị reset k
 | 0x1CB / 0x1CC / 0x1CD | u8 mỗi trường | System Temperature Tracking / STAPM Boost Override / STAPM Boost |
 | 0x243 | u32 | APU-only sPPT (mW) |
 
-Offset tính từ đầu payload, số nhiều byte theo little-endian. Trong ba ROM hãng, NVAR `AmdSetupPHX` của StdDefaults bắt đầu tại `0x19C07ED`, payload tại `0x19C0804`, UMA tại `0x19C0982`, Azalia tại `0x19C0988` **[V]**. Khi đọc biến đang dùng, xác minh lại GUID, kích thước và phần header của công cụ. Vị trí trong dump riêng **[U]**.
+Offset tính từ đầu payload, số nhiều byte theo little-endian. Trong ba ROM hãng, NVAR `AmdSetupPHX` của StdDefaults bắt đầu tại `0x19C07ED`, payload tại `0x19C0804`, UMA tại `0x19C0982`, Azalia tại `0x19C0988` **[V]**. Khi đọc biến đang dùng, xác minh lại GUID, kích thước và phần header của công cụ.
+
+**Tìm biến trong dump.** Offset thay đổi sau mỗi lần ghi biến, nên phải đọc theo cấu trúc:
+
+1. Đọc cả hai kho `0x19C0000` và `0x19E0000`. Kho đang dùng có vẻ là kho có `MonotonicCounter` lớn hơn **[I]**; kho kia giữ giá trị cũ. Trong dump đã xem, kho đang dùng là `0x19E0000`.
+2. Mỗi mục: `NVAR`, u16 kích thước, u24 `next`, u8 thuộc tính (`80h` hợp lệ, `10h` có header mở rộng, `08h` chỉ có dữ liệu, `04h` GUID nằm trong mục, `02h` tên ASCII, `01h` runtime). Không có `04h` thì mục chỉ ghi chỉ số vào bảng GUID, bảng này lấp từ cuối kho xuống.
+3. Khi cập nhật, BIOS thêm mục "chỉ có dữ liệu" và nối bằng `next`. Giá trị hiện tại là **mục cuối chuỗi**. Đọc mục đầu là đọc giá trị cũ.
 
 Các biến khác: `AMD_PBS_SETUP` (`A339D746-F678-49B3-9FC7-54CE0F9DF226`, 0x500 B), `AodSetupPhx` (GUID `5ED15DC0-EDEF-4161-9151-6014C4CC630C`, 0x1A8 B).
 
-Form Setup có đủ Main, Advanced, Chipset, Security, Boot, Save & Exit, cùng link tới AMD CBS và AMD PBS. Nhiều mục bị `SuppressIf` ẩn (Setup 160, CBS 213, AOD 100, PBS 44). Menu nào thực sự hiện trên máy còn phụ thuộc dữ liệu AMITSE, chưa phân tích **[U]**.
+Form Setup có đủ Main, Advanced, Chipset, Security, Boot, Save & Exit, cùng link tới AMD CBS và AMD PBS. Nhiều mục bị `SuppressIf` ẩn (Setup 160, CBS 213, AOD 100, PBS 44). Menu nào thực sự hiện trên máy vẫn **[U]**.
+
+`AMITSESetupData` (`$SPF`, bản 32G) có bảng offset tại `0x28`, danh sách 147 trang tại `0x60`, vùng control tại `0x33E0`. Trường nghi là cờ và điều kiện đều bằng 0 ở mọi trang và mọi control **[V]**, nên không thấy cờ ẩn tĩnh nào ở đây. Trong form Advanced, link AMD CBS và AMD PBS không có `SuppressIf` **[V]**.
 
 ### 4.8 ACPI và EC
 
@@ -293,7 +326,7 @@ Form Setup có đủ Main, Advanced, Chipset, Security, Boot, Save & Exit, cùng
 - Vùng chung và bank 0: file offset = địa chỉ CODE. Bank 1: file offset = CODE + 0x8000.
 - Thunk gọi chéo bank: `[0x3050, 0x361D)` (297 mục × 5 byte, 290 đến bank 0, 7 đến bank 1). Bảng switch Keil `?C?CCASE`: 0x4416. Gọi con trỏ hàm `?C?ICALL`: 0x443C, dùng cho bảng ngắt, hai bảng 0x2A48 và 0x2CCB (có vẻ của bàn phím **[I]**) và chuỗi nguồn (0x3664–0x3793).
 - Bảng ngắt: `[0x06CA, 0x084A)`, 192 địa chỉ 2 byte big-endian, chọn theo XDATA `0x1110` tại `0x0610–0x0627` **[V]**.
-- Header `0x40–0x5F` gồm chuỗi A5h, các byte cấu hình và `ITE EC-V14.6`. Không sửa. Ý nghĩa từng byte **[U]**.
+- Header `0x40–0x5F` gồm chuỗi A5h, các byte cấu hình và `ITE EC-V14.6`. Không sửa. Ý nghĩa từng byte **[U]**, trừ việc EC tự đổi byte `0x4D` từ `7Fh` sang `00h` (mục 5.8).
 - Các dải FFh trong file gốc gồm 0x5000–0x7F7F (vùng chung), 0xFCEE–0xFFFF (bank 0), 0x11960–0x17FFF (file offset, bank 1). Đã kiểm tra toàn FFh **[V]**; EC có đọc vùng này làm dữ liệu hay không thì chưa loại trừ **[U]**.
 - Không tìm thấy checksum ở cuối image. EC có tự kiểm tra ở chỗ khác hay không: **[U]**.
 
@@ -427,15 +460,31 @@ Ba đường dưới đây chạy trong firmware gốc, không qua `ifu`. Đã �
 
 | Đường | Kích hoạt | Tác dụng |
 |---|---|---|
-| Lúc khởi động, `0x0426–0x043F` | byte flash `0x4D` khác 0 (file hãng là `7Fh`) | gửi lệnh ghi `00h` tới địa chỉ `40 00 4D` **[V]**, tức file offset 0x4D **[I]** |
+| Lúc khởi động, `0x0426–0x043F` | byte flash `0x4D` khác 0 (file hãng là `7Fh`) | ghi `00h` tới địa chỉ `40 00 4D` **[V]**, tức file offset 0x4D **[V, dump]**. Chỉ ghi một lần sau mỗi lần nạp: khi byte đã là `00h`, `0x0432` bỏ qua **[V]** |
 | Crash dump, `0xEB38` | XDATA `0x9564` khác 0, đặt tại `0xA104` | xóa 20 khối × 0x400 từ `0x1B000` đến hết `0x1FFFF`, rồi ghi dữ liệu tại `0x1B000`, `0x1D000` và header `CRA:` tại `0x1FE00` **[V]**. Có vẻ là nhật ký lỗi của CPU AMD **[I]** |
 | Hộp thư, `0xDF8C` | XDATA `0x96F0`, kiểm tra ở mỗi vòng lặp chính (`0xA2DC`) | `DDh` xóa sector tại địa chỉ `0x96F2:0x96F3:0x96F4`. `EEh` đọc flash vào XDATA **[V]** |
 
 > **Cảnh báo:** hộp thư không kiểm tra địa chỉ. Sau reset EC, ba byte địa chỉ bằng 0, nên chỉ cần ghi `DDh` vào `0x96F0` là EC xóa sector chứa vector reset. Ánh xạ sang host `0xD6F0` là **[I]**. Đây là lý do của quy tắc 9.
 
 - Không đặt mã patch vào `0x1B000–0x1FFFF`.
+- Điều kiện crash dump tại `0xA0F3–0xA108` **[V]**: XDATA `0x9554` có cả bit 1 và bit 2, và `0x956C` bằng 0. Sau đó `0xEB38` chạy theo máy trạng thái ở `0x9564`, bắt đầu từ `1` (xóa vùng). Nơi nào đặt hai bit của `0x9554`: **[U]**. Manh mối: hai đoạn mã mà `check` chưa duyệt tới là `0xE418–0xE494` (ghi `0x9550`, `0x9552`, `0x9553`, không ghi `0x9554`) và `0x9EFF` (đọc `0x9564`, `0x956C`, `0x956D`) **[V]**.
+- Đường ghi byte `0x4D` **[V]**: `0x8C35` đọc byte qua `0x103B–0x103F` với `0x103E = 40h`. `0x8C50` gọi `0x8A8C` (opcode `06`), `0x8B9A` (opcode `02`, địa chỉ từ XDATA `0x0095–0x0097`, dữ liệu từ `0x0A00`), rồi `0x8B23` (opcode `04`). Lệnh này không xóa sector, nên chỉ đổi được bit 1 thành 0.
 - Khi so dump với file hãng, xét riêng 0x4D và `0x1B000–0x1FFFF`. Khác biệt ở chỗ khác cần được giải thích trước khi dùng dump.
 - Các hàm ghi flash (`0x8162–0x8C34`) được `0xE1ED` chuyển sang RAM để chạy, với địa chỉ nằm cứng trong lệnh gọi. Dời chúng sẽ làm hỏng việc ghi flash **[I]**.
+
+### 5.9 Dump EC từ máy thật **[V, dump]**
+
+Đọc ngày 23/12/2026 bằng `dump_ec.nsh`, hai lần, mỗi lần 131072 byte, cùng SHA-256:
+
+`a2a67cb698a17a9f75ae88e483ecce00488da3b70dc99ffe51cbb78627ec8887`
+
+- **Khác file hãng đúng một byte:** `0x4D`, `7Fh` thành `00h`. Đổi byte này trong bản copy của file hãng thì ra đúng hash trên. EC của máy chạy đúng bản hãng, không bị mod.
+- `0x4D = 00h` khớp với đường ghi lúc khởi động ở mục 5.8. Có vẻ EC đã tự ghi byte này ở lần khởi động đầu sau khi nạp **[I]**.
+- `0x1B000–0x1FFFF` toàn FFh: không có bản ghi `CRA:`. Có vẻ EC chưa lưu crash dump nào kể từ lần nạp gần nhất **[I]**.
+- Dump EC này không chứa serial hay dữ liệu riêng của máy, khác với dump BIOS.
+- Hai file được ghi cách nhau 16 giây, gồm cả lúc chờ bấm phím. Một lần đọc tốn không quá 16 giây.
+
+**Cách dùng.** Dump EC máy khác mà ra đúng hash trên thì không cần phân tích lại. Dùng **file hãng** làm gốc để patch và để nạp lại, giữ `7Fh` ở `0x4D`; EC sẽ tự đổi. Sau khi nạp bản mod và khởi động, dump lại chỉ nên lệch với file đã nạp ở `0x4D`, và ở `0x1B000–0x1FFFF` nếu có crash dump.
 
 ---
 
@@ -564,10 +613,10 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 
 ### Quy trình patch BIOS
 
-1. Chọn đúng ROM theo RAM, kiểm tra hash. Tốt nhất là patch lên dump của chính máy đó.
+1. Chọn đúng ROM theo RAM, kiểm tra hash. Tốt nhất là patch lên dump của chính máy đó, để giữ khóa Windows, fTPM NVRAM và NVRAM. Nếu dùng dump, đọc phần "Dump máy thật" ở mục 4.2 trước.
 2. Xác định vùng ký và số bản sao (mục 4.2, 4.3).
 3. Patch, tính lại checksum (APCB, FFS, FV) và nén lại nếu cần.
-4. Mở lại bằng UEFIExtract, so log, vùng ký, checksum và từng module sau giải nén. Nếu có lỗi parse mới, thay đổi ngoài dự kiến hoặc chữ ký mất hiệu lực, dừng trước khi nạp. Checksum đúng không khôi phục chữ ký.
+4. Mở lại bằng UEFIExtract, so log, vùng ký, checksum và từng module sau giải nén **với chính ảnh đầu vào**. Nếu có lỗi parse mới, thay đổi ngoài dự kiến hoặc chữ ký đang hợp lệ bị mất hiệu lực, dừng trước khi nạp. Dump máy thật có chữ ký capsule không hợp lệ sẵn (mục 4.3), nên với dump, dòng này không cho biết gì. Checksum đúng không khôi phục chữ ký.
 5. Kiểm tra trạng thái PSB trên máy thật trước khi nạp.
 
 ---
@@ -575,18 +624,22 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 ## 8. Phục hồi
 
 - **BIOS hỏng:** nạp lại dump gốc vào chip SPI 32 MiB bằng programmer ngoài. Cấu trúc slot A/B có thể tự cứu một số lỗi PSP/AGESA **[I]**, nhưng không bao gồm FV chính (mục 4.2). Không trông vào nó.
-- **EC hỏng.** Không tìm thấy nguyên ảnh EC 131072 byte hoặc chuỗi `ITE EC-V` trong ba ROM hay 3228 file `body.bin` trên mỗi ROM sau `UEFIExtract all` **[V]**. Phép tìm không loại trừ ảnh khác phiên bản, bị chia nhỏ hoặc chưa giải nén. Không dựa vào flash BIOS để cứu EC. EC có vẻ dùng flash bên trong chip (header của `FEC64.NSH` ghi "eFlash") **[I]**, nên programmer SPI thông thường có thể không cứu được. Cách nạp ngoài cho EC trên board này: **[U]**. Dump EC hay file hãng đều không cứu được EC chết nếu thiếu cách này, vì `ifu` cần EC còn trả lời. Hướng khả dĩ là Arduino Mega với [ecflash](https://github.com/system76/ecflash) **[I]**, còn thiếu mã chip và sơ đồ chân. Lệnh `isp` của nó lưu `backup.rom` rồi **xóa và ghi** nếu khác file đưa vào; phải sửa mã để dừng sau bước lưu nếu chỉ muốn đọc. **Tìm ra cách này trước khi flash EC mod đầu tiên.**
+- **Trước khi nạp BIOS, lưu BitLocker recovery key.** Nạp dump cũ cũng đưa fTPM NVRAM về trạng thái cũ, nên Windows có thể đòi khóa này **[I]**.
+- **Đừng nạp nguyên ROM hãng nếu có dump của máy.** Vùng `0x19B0000` của ROM hãng toàn FFh, nên có thể làm mất khóa Windows OEM và dữ liệu fTPM **[I]**.
+- **EC hỏng.** Không tìm thấy nguyên ảnh EC 131072 byte hoặc chuỗi `ITE EC-V` trong ba ROM hay 3228 file `body.bin` trên mỗi ROM sau `UEFIExtract all` **[V]**. Phép tìm không loại trừ ảnh khác phiên bản, bị chia nhỏ hoặc chưa giải nén. Không dựa vào flash BIOS để cứu EC. EC có vẻ dùng flash bên trong chip (header của `FEC64.NSH` ghi "eFlash") **[I]**, nên programmer SPI thông thường có thể không cứu được. Cách nạp ngoài cho EC trên board này: **[U]**. Với máy đã dump, file hãng thay được cho dump EC vì chỉ khác byte tự ghi `0x4D` (mục 5.9). Dump EC hay file hãng đều không cứu được EC chết nếu thiếu cách này, vì `ifu` cần EC còn trả lời. Hướng khả dĩ là Arduino Mega với [ecflash](https://github.com/system76/ecflash) **[I]**, còn thiếu mã chip và sơ đồ chân. Lệnh `isp` của nó lưu `backup.rom` rồi **xóa và ghi** nếu khác file đưa vào; phải sửa mã để dừng sau bước lưu nếu chỉ muốn đọc. **Tìm ra cách này trước khi flash EC mod đầu tiên.**
 
 ---
 
 ## 9. Việc còn mở
 
-- Trạng thái fuse PSB, model và điện áp chip SPI, mã chính xác của chip EC (cần máy thật).
-- `AmdSpiRomProtect*` khóa vùng nào và lúc nào; AFU có từ chối ROM có chữ ký capsule hỏng không.
-- Dữ liệu hiển thị menu của AMITSE.
-- `dump_ec.nsh` và `dump_bios_windows.bat` có chạy đúng trên máy thật không: đủ dữ liệu, EC trở lại bình thường sau `FC`.
+- Trạng thái fuse PSB, model và điện áp chip SPI, mã chính xác của chip EC (cần máy thật). Nhánh `/S` của `ifu` in dòng `SPIDeviceID=` (hàm `0x2C74`) **[V]**; chụp màn hình khi dump để có ID này. Đây là ID của flash, chưa chắc suy ra được mã chip EC **[I]**.
+- ROM Armor có bật không; AFU có từ chối ROM có chữ ký capsule hỏng không.
+- Menu BIOS nào thực sự hiện trên máy (cần ảnh chụp các tab).
+- Quạt, sạc và bàn phím có hoạt động bình thường sau khi dump EC (nhánh `FC`) mà chưa tắt máy không.
+- Ai đặt bit 1 và 2 của XDATA `0x9554` để kích hoạt crash dump của EC (manh mối ở mục 5.8).
+- Khi nào máy ghi lại APCB và APOB; ý nghĩa nhóm `GNBG` và PSP soft fuse `0xC141`.
 - Phần mềm nào ghi EC RAM 0x9F/0xA0. Khởi động lại, tắt máy hoặc ngủ có làm reset EC không.
 - Ánh xạ I2EC của host cho cả dải `0x90xx–0x97xx`, và phần mềm nào dùng hộp thư `0x96F0`.
 - Địa chỉ PWM từ host, giá trị cảm biến khi giao dịch SMBus lỗi, tải của PWM 0x1803 và 0x1807.
 - Xác nhận charger BQ24780S và điện trở đo dòng, hành vi bypass khi pin 0%, ý nghĩa APCB token `0xB331378E`.
-- Nguồn chuỗi DMI "AYANEO"; bảng xử lý nút bấm và bàn phím trượt trong EC.
+- Bảng xử lý nút bấm và bàn phím trượt trong EC.
