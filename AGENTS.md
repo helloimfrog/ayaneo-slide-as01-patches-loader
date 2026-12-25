@@ -26,7 +26,7 @@ Phân tích tĩnh, cộng dump BIOS (bản 32G) và dump EC từ máy thật. **
 6. **Mỗi patch phải có:** offset, byte cũ, byte mới, lý do, mức tin cậy. Ghi rõ bản RAM, SHA-256 đầu vào và đầu ra. Script phải kiểm tra kích thước, hash và toàn bộ byte cũ trước khi tạo file mới. Dừng nếu sai hoặc đích đã tồn tại.
 7. **Mỗi lần chỉ đổi một thứ**, và ưu tiên cách không cần flash (mục 7).
 8. Không flash file do `tools/ec8051.py split` tạo ra. File đó chỉ để phân tích.
-9. **Không quét, dò hay ghi thử I2EC (4E/4F).** Một byte `DDh` ghi vào XDATA `0x96F0` làm EC xóa flash của chính nó, mặc định tại địa chỉ 0 (mục 5.8). Khi người dùng yêu cầu, chỉ được ghi các XDATA sau: `0x91D1` (ngưỡng sạc), `0x9187` (cờ LED), `0x9170–0x9186` và `0x91B0–0x91C6` (dữ liệu LED và byte kích hoạt). Ngoại lệ được người dùng cho phép ngày 24/12/2026: `0x91C8` và `0x1804`, chỉ trong mục `F`, phần cứu quạt kẹt của loader USB và bảng `UPHK` bản `DIRECT` (mục 4.9). Mọi địa chỉ khác đều cấm, kể cả các địa chỉ được nhắc tới ở mục 5. Ghi quá `0x91C6` hai byte là chạm cờ tắt điều khiển quạt `0x91C8`.
+9. **Không quét, dò hay ghi thử I2EC (4E/4F).** Một byte `DDh` ghi vào XDATA `0x96F0` làm EC xóa flash của chính nó, mặc định tại địa chỉ 0 (mục 5.8). Khi người dùng yêu cầu, chỉ được ghi các XDATA sau: `0x91D1` (ngưỡng sạc), `0x9187` (cờ LED), `0x9170–0x9186` và `0x91B0–0x91C6` (dữ liệu LED và byte kích hoạt). Ngoại lệ được người dùng cho phép ngày 24/12/2026: `0x91C8` và `0x1804`, chỉ trong mục `F`, phần cứu quạt kẹt của loader USB và bảng `UPHK` bản `DIRECT` (mục 4.9). Mọi địa chỉ khác đều cấm, kể cả các địa chỉ được nhắc tới ở mục 5. Ghi quá `0x91C6` hai byte là chạm cờ tắt điều khiển quạt `0x91C8`. Loader hiện tại không còn mục `F`, phần cứu quạt và bản `DIRECT`, nên không dùng ngoại lệ này: nó chỉ đọc `0x91C8` ngay trước khi nạp EC.
 
 ---
 
@@ -129,6 +129,8 @@ Chỉ chạy khi người dùng yêu cầu. `dump_bios_windows.bat` đã chạy 
 | [deep_sleep_test.bat](tools/deep_sleep_test.bat) | Slide, Windows, quyền admin | tắt tạm bộ điều khiển `AZAL`, chờ một lần ngủ 3 phút, in số giây ngủ sâu rồi bật lại. Khởi động lại sau khi thử để có lại âm thanh Realtek. Đã chạy đúng trên máy thật |
 | [freeze_apps.bat](tools/freeze_apps.bat) | Slide, Windows, quyền admin | lần đầu bật lại driver `dam`, khởi động lại, lần sau đo một giấc ngủ: ứng dụng bị đóng băng bao lâu, công suất. Hoàn tác: `sc config dam start= disabled`. Đã chạy đúng trên máy thật |
 | [hibernate.bat](tools/hibernate.bat) | Slide, Windows, quyền admin | bật Hibernate, tắt Fast Startup, rồi ngủ đông một lần để thử. Hoàn tác: `powercfg /h off`. Chưa chạy trên máy thật |
+| [install_windows.bat](tools/acpifix/install_windows.bat) | Slide, Windows, quyền admin, chạy từ thư mục `out/usb` | ký và cài loader vào ổ trong (mục 4.9). Gõ `remove` để gỡ. Chỉ mới chạy với lệnh Windows giả lập |
+| [install_linux.sh](tools/acpifix/install_linux.sh) | Slide, Linux, `sudo`, chạy từ thư mục `out/usb` | như trên. `remove` để gỡ. Đã chạy đúng trên Alpine trong QEMU, chưa chạy trên máy thật |
 | [build_ec_sleepfan.py](tools/build_ec_sleepfan.py) | máy bất kỳ | dựng ảnh EC tắt quạt khi ngủ (mục 5.10). Không flash gì |
 | [dump_ec_startup.nsh](tools/dump_ec_startup.nsh) | USB dump EC | tự gọi `dump_ec.nsh` khi boot. Copy thành `EFI/BOOT/Startup.nsh` |
 | [afu_verify.bat](tools/afu_verify.bat) | Slide, Windows, quyền admin | `AFUWINx64 bios-mod.rom /D`: AFU kiểm file, **không ghi**. Bản cũ (cùng lệnh `/D`) đã chạy trên máy thật 25/12/2026, ảnh mod đạt mọi mục |
@@ -215,6 +217,7 @@ Checksum APCB: byte tại `+0x10`, chọn sao cho tổng mọi byte trong độ 
 - **Secure Flash đang bật [V, ảnh chụp máy thật].** AFU 5.15.02 in `System Secure Flash ... Enabled`. AFU có chuỗi `Secure Flash Rom Verify fail`, `Enable Secure Main BIOS Flashing`; `SmiFlash`, `FlashDriverSmm`, `PrepareWhiteListSmm` có chuỗi `AMD rom armor` **[V]**. **Ghi thật bị từ chối [V, ảnh chụp máy thật, 25/12/2026]:** người dùng chạy bản `afu_flash.bat` cũ (`/p /b /k /l /x`) với ảnh `e5dada4d…`, AFU dừng sau `Loading File To Verify Memory ... Done` với `18 - Error: Secure Flash Rom Verify fail.`, exit code 24. Không có dòng xóa hay ghi nào trên màn hình, nên có vẻ chip chưa bị đổi **[I]**; chưa đọc lại chip để xác nhận. Không có khóa để ký lại, nên **AFU không nạp được ảnh mod nào**. Không thử lại bằng cờ khác.
 - **`/D` đạt không có nghĩa là ghi được.** Ngày 25/12/2026 `/D` chạy trên máy thật với ảnh `e5dada4d…`: FFS Checksums, RomLayout, Capsule Header, File Size, ROM ID và Verification Status đều `Pass`, exit code 0 **[V, ảnh chụp máy thật]**. UEFIExtract báo cùng ảnh đó `Signature: invalid` **[V]**, nên `/D` có vẻ không kiểm chữ ký **[I]**. Nó chỉ cho biết file đúng cấu trúc và đúng máy.
 - **[afu_flash.bat](tools/afu_flash.bat)** nhận ảnh theo SHA-256, không theo tên. Chỉ điền `WANT` và `ORIG` khi dump mới đạt đủ: hai lần đọc khớp ngoài NVRAM, FV chính đúng `FV_SHA256`, `AMD_PBS_SETUP[0x38]` khác 0 ở mục cuối chuỗi NVAR, ảnh mod chỉ khác dump trong khối LZMA. Chỉ dùng `/p`, có vẻ đủ cho FV chính **[I]**; bỏ `/b /k /l /x /n`. Sau khi ghi, script đọc lại chip và báo `WRITTEN`, `NOT WRITTEN` hoặc `UNKNOWN`. Trước khi flash, USB phải có loader từ bản `6718d456…` (mục 4.9).
+- **Secure Boot của máy đã dump [V, dump, 23/12/2026].** PK, KEK và một khóa trong `db` là khóa tự tạo ngày 13/11/2026, có vẻ do `sbctl` **[I]**. Chứng chỉ "Database Key" có SHA-256 `0380CB5C8EE83B661FDF8625C7E9B55E7DE4144303C7D5F6CF9322477A68DC9F`. `db` còn có các CA của Microsoft (2011 và 2023). Khóa riêng còn trên máy không: **[U]**. **Đừng chọn `Restore Factory Keys` hay `Reset To Setup Mode`**: mất khóa tự tạo. Setup có mục `Append` cho `db` từ file **[V]**.
 - **PSB (Platform Secure Boot): bằng chứng trái chiều, trạng thái fuse trên CPU [U].**
   - Nghiêng về có dùng: BIOS directory có khóa công khai RTM type 05h (0x524400, 0x9B3400), và khóa này ghi mục đích sử dụng `8h (platform secure boot)` **[V]**.
   - Nghiêng về không dùng: không có mục chữ ký RTM type 07h **[V]**.
@@ -263,7 +266,7 @@ Trong ROM hãng, token nằm ở APCB+0x118, giá trị u32 ở APCB+0x11C. Toke
 | OEMGfxUMASizeDxe | `EE970ADE-A2CF-4FDC-B3CE-8C0C9C69F731` | đổi UMA theo EC (mục 4.6) |
 | BatteryInfoDxe | `23F0F40F-686D-45E4-B26E-11F9F265CF66` | thông tin pin, truy cập EC qua 62/66 |
 | OEMECPei | `B1BE2060-4EF0-49ED-AD8A-2F7230573034` | **stub rỗng**: entry point chỉ `xor eax,eax; ret` **[V]** |
-| ScreenRotation | `CCF9768E-73A0-45A9-BA1D-0C56818E3A3A` | xoay màn hình (biến `ScreenRotationPolicy`) |
+| ScreenRotation | `CCF9768E-73A0-45A9-BA1D-0C56818E3A3A` | xoay màn hình của Setup (biến `ScreenRotationPolicy`, mục 4.9) |
 | SmiFlash / SecSMIFlash | `BC327DBD-…` / `3370A4BD-…` | flash qua SMI |
 | OA3 / OA3_SMM | `76D5CF91-0C55-434E-97C2-D2825C82E610` / `8434DA1F-5CEB-402E-A93C-038CBE0F3F0E` | tham chiếu `0xFF9B0000` và `MSDM` **[V]**, có vẻ tạo bảng MSDM từ khóa Windows ở `0x19B0000` **[I]** |
 | DSDT | `C118F50D-391D-45F4-B3D3-11BC931AA56D` | ACPI chính, kèm hơn 50 SSDT |
@@ -323,7 +326,7 @@ Form Setup có đủ Main, Advanced, Chipset, Security, Boot, Save & Exit, cùng
 
 ### 4.9 Lỗi ACPI đã biết và bản vá
 
-Byte vá nằm ở [patch_acpi.py](tools/patch_acpi.py), nguồn duy nhất cho cả loader USB và bộ dựng ROM. Offset tính trong từng bảng của ROM. Nhóm `ac` đã chạy đúng trên một máy 32G thật, nạp bằng loader USB (người dùng xác nhận 23/12/2026). Nhóm `touch`: cùng máy đó, bật lại Goodix, 10 lần khởi động không bị 0x133, cảm ứng chạy. Nhóm `button`: cùng máy đó, sleepstudy ngày 24/12/2026 ghi phiên ngủ kết thúc bằng "Power Button" sau một lần bấm; chưa thử lặp lại nhiều lần.
+Byte vá nằm ở [patch_acpi.py](tools/patch_acpi.py), nguồn duy nhất cho cả loader và bộ dựng ROM. Offset tính trong từng bảng của ROM. Nhóm `ac` đã chạy đúng trên một máy 32G thật, nạp bằng loader USB (người dùng xác nhận 23/12/2026). Nhóm `touch`: cùng máy đó, bật lại Goodix, 10 lần khởi động không bị 0x133, cảm ứng chạy. Nhóm `button`: cùng máy đó, sleepstudy ngày 24/12/2026 ghi phiên ngủ kết thúc bằng "Power Button" sau một lần bấm; chưa thử lặp lại nhiều lần.
 
 | Nhóm | Lỗi | Bản vá |
 |---|---|---|
@@ -355,22 +358,27 @@ Byte vá nằm ở [patch_acpi.py](tools/patch_acpi.py), nguồn duy nhất cho 
 - **Bật lại `dam` thì ứng dụng bị đóng băng thật [V, ảnh chụp máy thật, 25/12/2026].** FurMark đang chạy, dùng pin: ngủ 161 s, đóng băng 156 s, quạt êm đi. Nhạc trong trình duyệt cũng dừng khi ngủ (người dùng báo). Người dùng được hướng dẫn thử ở mức `C`. Khi cắm sạc cũng `PROGRAMS FREEZE`, quạt êm (người dùng báo). Ngủ 3 phút với EC bản 6 sau khi bật `dam`: quạt tắt, nhiệt độ không vọt lên (người dùng báo).
 - **Không tin số W của giấc ngủ ngắn.** Ở các lần đo đã xem, pin chỉ báo theo bước khoảng 439 mWh (1 % của 43924). Một bước trong 161 s cho đúng 9,8 W, trong 207 s cho đúng 7,6 W. Muốn đo công suất phải ngủ ít nhất 20 phút **[V, tính lại từ báo cáo]**.
 - Mọi lần đo ngủ ở trên đều làm khi `dam` tắt, nên nó có thể góp phần vào các lần đánh thức chưa rõ nguồn **[I]**. Đo lại sau khi bật `dam`, trước khi xét tiếp `AZAL`.
-- **Thử ngủ khi có tải nặng thì boot mức `C`**, không dùng `E`: không có `UPHK` nên EC giữ đường cong quạt gốc.
+- **Thử ngủ khi có tải nặng thì boot thẳng Windows bằng F7**, không qua loader: không có `UPHK` nên EC giữ đường cong quạt gốc.
 - Bảng `CPMMSLPI` được nạp, `MSLPIDIS` không được nạp **[V, dump]**.
 
-**Loader USB** [acpifix](tools/acpifix/acpifix.c): vá bảng đang chạy trong RAM rồi mở hệ điều hành trên ổ khác USB. Không ghi file, biến UEFI hay SPI. Chỉ mục `F` ghi thanh ghi EC. Nhóm nào không khớp thì bỏ qua nhóm đó, vẫn mở hệ điều hành. Đã chạy đúng trong QEMU với bảng của ROM **[V]**.
+**Loader** [acpifix](tools/acpifix/acpifix.c), tên trên màn hình "Frog's Bootloader For AS01". Vá bảng ACPI đang chạy trong RAM rồi mở hệ điều hành được chọn, nên bản vá có tác dụng với mọi hệ mở qua nó. Nhóm nào không khớp thì bỏ qua nhóm đó, vẫn mở hệ điều hành. Không ghi file hay SPI. Chỉ mục `D`, `E` và lần mở hệ bị từ chối chữ ký ghi biến UEFI. Bản trước, chạy từ USB với các mức `0`, `A`–`E`, đã chạy trên máy thật; **bản này chỉ mới chạy trong QEMU [V, QEMU]**.
 
-- `tools/acpifix/build.sh` tạo `out/EFI`. Chép thư mục này vào gốc USB FAT32, bảng phân vùng MBR.
-- Menu khi boot: `0` không vá, `A` (`ac`), `B` (thêm `touch`), `C` (thêm `button`). Không bấm gì thì sau 10 giây chạy `B`.
-- **Chọn hệ điều hành:** loader tìm `bootmgfw.efi` và các bộ khởi động Linux quen thuộc (danh sách `LOADERS`) trong mọi thư mục `\EFI`. Có một hệ thì mở ngay, có nhiều thì hỏi, mặc định Windows sau 10 giây. `\EFI\BOOT\BOOTX64.EFI` chỉ dùng khi không thấy gì khác, vì `shim` ở đó có thể khởi động lại máy và làm mất bản vá **[I]**. Đã thử 8 trường hợp trong QEMU với file khởi động giả **[V]**. Chưa thử Linux thật.
-- **Linux và `UPHK`:** theo `drivers/acpi/x86/s2idle.c`, Linux gọi `_DSM` với revision 0. DSDT trả mặt nạ `03h` cho UUID của AMD, nên chỉ UUID của Microsoft được dùng: ngủ là 3, 7, 5; thức là 6, 8, 4 **[V, đọc mã]**. `acpiexec` cho kết quả đúng ở cả hai bản bảng **[V]**. Linux chỉ gọi một lần cho cả giấc ngủ, nên mức `D` không kiểm tra lại nhiệt độ: chỉ dùng `D` với Windows, dùng `E` cho mọi hệ.
-- Mức `D` = `C` cộng bảng `UPHK` bản `DIRECT` ([uphk.asl](tools/acpifix/uphk.asl)): với EC gốc, Windows tự đặt quạt về 0 khi nhận thông báo 5 và trả về tự động khi nhận 6, 8 hoặc 4. Chỉ tắt khi nhiệt độ từ 1 đến 49. Chưa chạy trên máy thật.
-- Mức `E` = `C` cộng bảng `UPHK` bản thường: chỉ ghi cờ EC RAM `0xB0` và số đếm cho EC đã sửa (mục 5.10). Sau khi nạp EC đã sửa phải dùng `E`: mức `D` ghi cờ `0x91C8`, làm EC bỏ qua hàm quạt.
-- Menu đọc lại EC RAM `0xB0–0xB8` bằng lệnh `80h`. Lúc khởi động, thấy `0x91C8` = A5h thì trả quạt về tự động. Nếu máy treo khi ngủ ở mức `D`, phải boot lại bằng USB để có bước này.
-- Mục `1` nạp EC đã sửa, mục `2` nạp EC gốc. Loader kiểm CRC32 của file, phiên bản EC, sạc, pin từ 50 %, quạt ở chế độ tự động, rồi bắt gõ `FLASH`. Không chặn theo nhiệt độ (người dùng yêu cầu). Shell và `ifu` của hãng trong `\ecflash` đọc EC trước, so với hai ảnh được phép (`EXPECT1.bin`, `EXPECT2.bin`), không khớp ảnh nào là dừng. Đã thử cả chuỗi trong QEMU với `ifu` giả **[V]**. Mục `1` đã nạp thành công trên máy thật, máy bật lại được (người dùng báo, 24/12/2026).
+- **Dựng:** `tools/acpifix/build.sh` tạo `out/usb`. Chép mọi thứ trong đó vào gốc USB FAT32 (MBR), hoặc chạy script cài từ đó. `font.bin` do [make_font.py](tools/acpifix/make_font.py) tạo (JetBrains Mono, OFL). Memtest86+ được tải về và kiểm hash. `EXTRA=-DEC_MODEL` tạo bản có EC giả cho máy ảo: không đưa bản đó lên máy thật.
+- **Menu:** danh sách hệ điều hành, `Tab` xuống Tools: `A` Memtest, `B` nạp EC gốc, `C` nạp EC đã sửa, `D` sửa lỗi chữ ký, `E` khởi động lại vào Setup (biến chuẩn `OsIndications`, ROM có chuỗi này **[V]**). `R` quét lại mọi ổ. Sau 10 giây tự mở mục đầu, bấm phím bất kỳ thì dừng đếm.
+- **Tìm hệ điều hành:** `bootmgfw.efi` và các bộ khởi động trong danh sách `LOADERS`, ở mọi thư mục `\EFI`, trên mọi ổ kể cả ổ chứa loader. Tên hiện theo tên thư mục; `\EFI\AS01\names.txt` đổi tên bằng dòng `thư_mục=Tên`. `\EFI\BOOT\BOOTX64.EFI` cũng được liệt kê, trừ khi nội dung giống hệt một hệ đã thấy trên ổ đó hoặc là chính loader. Limine có thể nằm ở đó.
+- **Vá:** luôn áp `ac`, `touch`, `button`. Thêm bảng `UPHK` ([uphk.asl](tools/acpifix/uphk.asl)) chỉ khi nhận ra EC bản 5 hoặc 6. Bảng này chỉ ghi cờ EC RAM `0xB0` và số đếm (mục 5.10).
+- **Nhận ra EC:** hai ảnh cùng báo `0.1B.1`. Loader đặt cờ `0xB0` = `5Ah`, chờ tối đa 10 giây xem `0xB9` khác 0 không, rồi xóa cờ. Chỉ EC bản 5 và 6 ghi ô này. Quạt dừng khoảng 1 giây trong lúc đó **[I]**. EC bản 1 đến 4 hiện là "Original EC".
+- **Linux và `UPHK`:** theo `drivers/acpi/x86/s2idle.c`, Linux gọi `_DSM` với revision 0. DSDT trả mặt nạ `03h` cho UUID của AMD, nên chỉ UUID của Microsoft được dùng: ngủ là 3, 7, 5; thức là 6, 8, 4 **[V, đọc mã]**. `acpiexec` cho kết quả đúng **[V]**.
+- **Màn hình:** `ScreenRotation` gỡ phần xoay khi rời Setup (sự kiện BeforeBoot của AMITSE, GUID `3677770F-EFB2-43B2-B8AE-B302E9604882`) **[V, đọc mã]**. Chương trình boot thấy tấm nền dọc 1080×1920, nên loader tự xoay theo `ScreenRotationPolicy` và vẽ từng điểm ảnh, không co giãn. Chiều xoay trên máy thật: chưa thử.
+- **Secure Boot:** script cài ký `loader.efi` và `memtest.efi`. Linux dùng khóa của `sbctl`, hoặc `sbsign` với khóa mới. Windows tạo khóa không xuất được. Khóa chưa có trong `db` mà Secure Boot đang bật thì script không cài, chỉ chép `AS01.cer` và in các bước `Append` trong BIOS. **Không ký shell và `ifu.efi` của hãng:** shell có chữ ký tin cậy thì mở được mọi file. Vì vậy phải tắt Secure Boot khi nạp EC.
+- **Mục `D`:** thử `LoadImage` từng hệ, hỏi `Y` cho từng file bị từ chối. File được chấp nhận theo đúng SHA-256, lưu trong biến `FrogAllowedFiles` chỉ có thuộc tính NV và BS, nên hệ điều hành không ghi được; loader bỏ qua biến có thuộc tính khác. Loader móc vào `Security2` và luôn hỏi firmware trước. Cập nhật hệ đó thì phải cho phép lại. Việc này nới Secure Boot cho đúng các file đó. File bị từ chối trong lúc mở một hệ, kể cả kernel do bộ khởi động của hệ đó nạp bằng `LoadImage`, được nhớ qua lần khởi động lại trong biến `FrogRefusedFiles` (cũng NV và BS) để `D` hỏi. Làm xong, `D` tự khởi động lại máy, vì các file vừa nạp thử làm đổi số đo TPM.
+- **Giới hạn của `D`:** `shim` và GRUB tự kiểm kernel bằng cách riêng, không qua `Security2`. Lỗi `bad shim signature` hoặc `prohibited by secure boot policy` phải sửa bằng MOK hoặc ký lại kernel **[I]**.
+- **Mục `D` và menu F7:** với hệ đã cho phép, `D` đổi mục `Boot####` của nó để đi qua loader, hoặc thêm mục mới nếu chưa có. Mục cũ được giữ nguyên bên trong mục mới. Trong `D`, bấm `X` để quên mọi file và trả lại mục cũ. Phải bấm `X` trước khi gỡ loader; script gỡ sẽ dừng nếu còn mục như vậy. BIOS thật có giữ các mục này không: **[U]**.
+- **Đã thử trong QEMU, Secure Boot bật [V, QEMU]:** boot hệ có chữ ký; từ chối hệ không ký; cho phép bằng `D` rồi boot từ menu và từ mục `Boot####`; bộ khởi động treo vì kernel không ký, sửa bằng `D` sau khi bật lại; `E` vào Setup của firmware ảo; danh sách giả mạo từ hệ điều hành bị bỏ qua; `X` trả lại mục cũ đúng từng byte. Các hệ điều hành đều là file khởi động giả. Chưa thử Windows hay Linux thật.
+- **Nạp EC (`B`, `C`):** loader kiểm CRC32 của file, phiên bản EC, sạc, pin từ 50 %, quạt ở chế độ tự động, rồi bắt gõ `FLASH`. Không chặn theo nhiệt độ (người dùng yêu cầu). Shell và `ifu` của hãng trong `\EFI\AS01\ecflash` đọc EC trước, so với hai ảnh được phép (`EXPECT1.bin`, `EXPECT2.bin`), không khớp ảnh nào là dừng. Cách này đã nạp thành công trên máy thật với bản loader trước (24 và 25/12/2026).
 - Shell của hãng báo `mm: Invalid data width` với `mm 66 DD -w 1 -io` **[V, QEMU]**, kể cả khi ghi vào RAM thường. EC tự đặt `0x009F = 4Fh` khi khởi động nên không ảnh hưởng.
-- Mục `F`: đặt PWM quạt về 0 trong 10 giây rồi trả về tự động, để biết quạt có dừng hẳn không. Chỉ ghi khi đọc được cờ `0x91C8` = 0 và PWM = `4Dh` hoặc `80h`, nhiệt độ từ 1 đến 50. Dừng sớm từ 60 độ. Đã chạy trên máy thật (24/12/2026): `RESULT: DONE`, quạt dừng hẳn (người dùng nghe).
-- Phải tắt Secure Boot. Boot qua USB làm đổi số đo TPM, nên BitLocker có thể đòi recovery key **[I]**. Lưu khóa trước.
+- Bản loader cũ có mục `F` dừng quạt 10 giây; đã chạy trên máy thật (24/12/2026), quạt dừng hẳn (người dùng nghe).
+- Boot qua loader làm đổi số đo TPM, nên BitLocker có thể đòi recovery key, và đòi lại khi đổi giữa hai đường mở Windows (loader và F7) **[I]**. Lưu khóa trước.
 
 **ROM mod:** `tools/build_bios_acpi.py` nhận dump hoặc ROM 32G, chỉ ghi vào `as01-dump-*/`. Mặc định vá cả bốn nhóm: `ac`, `touch`, `button` và `signal`. Có đủ bốn nhóm thì không cần USB nữa, trừ khi muốn nạp EC. **Không flash:** ảnh phá chữ ký capsule, FV chính không có bản dự phòng, chưa có đường cứu.
 
@@ -378,7 +386,7 @@ Byte vá nằm ở [patch_acpi.py](tools/patch_acpi.py), nguồn duy nhất cho 
 - Ảnh dựng từ dump ngày 23/12/2026: `as01-dump-acpi/bios-4fix-DO-NOT-FLASH.rom`, SHA-256 `e5dada4d8f05b9bc27a24a00fd4406a4c65a821f3e100213183db7e190a3afc4`, đầu vào `87da53681c598dc820c54d864da1772569eb46cd38b60c924ab1bc8f3b2f1d7d`. Mọi byte ngoài `[0x10D25F0, 0x12523E4)` giữ nguyên, thông báo UEFIExtract giống ảnh vào, dịch ngược hai bảng chỉ khác đúng chỗ vá, DSDT đã vá chạy đúng trong `acpiexec` **[V]**.
 - **Không dùng ảnh này để flash thật.** Dump đó có `AMD_PBS_SETUP[0x38]` = 0, tức chụp trước khi bật Modern Standby **[V, dump]**. Nạp cả ảnh sẽ mất cài đặt ngủ và đưa fTPM về trạng thái cũ. Phải dump mới rồi dựng lại, và chỉ nên ghi các khối `[0x10D0000, 0x1260000)`.
 - `button` trong ROM không xét FADT như loader. Nếu Setup về mặc định (S3), phải bật lại Modern Standby.
-- Loader từ bản `6718d456…` không thêm `UPHK` khi DSDT đã có sẵn **[V, QEMU]**. Loader cũ hơn **không được dùng mức `D`, `E`** trên BIOS đã vá: khai báo trùng method.
+- Loader không thêm `UPHK` khi DSDT đã có sẵn **[V, QEMU]**. Bản cũ hơn `6718d456…` **không được dùng mức `D`, `E`** trên BIOS đã vá: khai báo trùng method.
 - **BIOS có tự kiểm vùng này không?** Không thấy SHA-1/256/384/512 của FV chính, file nén hay các dải lân cận trong ROM và 1853 phần đã giải nén **[V]**. Mục BIOS type `62h` trỏ tới `0x1A02000` và `0x1D02000`, không gồm FV chính **[V]**. Dump có chữ ký capsule không hợp lệ mà máy vẫn khởi động (mục 4.3). Vì vậy ảnh có vẻ khởi động được **[I]**. Các module TCG ở PEI có nhắc kích thước FV chính, nên số đo TPM sẽ đổi và BitLocker có thể đòi khóa **[I]**.
 
 ---
@@ -592,19 +600,19 @@ Ba đường dưới đây chạy trong firmware gốc, không qua `ifu`. Đã �
 - **Số đo với bản 5 (25/12/2026) [V, người dùng đọc từ màn hình]:** screen off 5, standby 4, low power 5, wake 4, at wake 112, flag at wake 90, highest 112, asleep 173 s. Đường báo ngủ và EC chạy đúng; quạt tắt trong khi GPU vẫn chạy. `highest` chỉ lấy mẫu khi có thông báo, nên đỉnh thật có thể cao hơn. Nguyên nhân ứng dụng còn chạy: `dam` bị tắt (mục 4.9).
 - Quy tắc bản 3: tắt khi `0x046B` từ 1 đến 59 và `0x0470` dưới 60, còn lại chạy đường cong gốc.
 - **Vì sao bản 3 không tắt quạt: [U].** `Last standby` trên máy thật (EC bản 3, loader đặt cờ ở 7 hoặc 5): flag 0, screen off 10, standby 11, low power 9, wake 11, at wake 40 / 0, highest 56 **[V, người dùng đọc từ màn hình]**. Vậy tín hiệu có tới và nhiệt độ đo được dưới 60. Theo mã, còn ba khả năng: cờ `0x91C8` = A5h do phần mềm như AYASpace đặt; `0x046B` = 0 giữa giấc ngủ; hoặc thông báo 8 xóa cờ sớm. Bản 5 xử lý hai khả năng đầu.
-- `Last standby` của loader mới hiện thêm `flag at wake` (90 là đúng, 0 là EC đã xóa cờ giữa chừng) và `asleep` (số giây từ thông báo 7 cuối tới 8, tối đa 255). Nếu `asleep` ngắn hơn nhiều so với thực tế thì 8 đã tới sớm. Dòng "The fan was in manual mode" ở menu nghĩa là `0x91C8` đang là A5h.
+- `Last standby` của loader mới hiện thêm `flag at wake` (90 là đúng, 0 là EC đã xóa cờ giữa chừng) và `asleep` (số giây từ thông báo 7 cuối tới 8, tối đa 255). Nếu `asleep` ngắn hơn nhiều so với thực tế thì 8 đã tới sớm.
 - `_DSM` với UUID của Microsoft trả mặt nạ `F9 01`, tức có cả thông báo 4 **[V]**. Chưa biết Windows có gọi 4 trên máy thật không, nên chưa dùng riêng 4 để xóa cờ.
 - `0xA683` đọc SMBus `0x98`, lệnh `01h` **[V]**, khớp cảm biến SB-TSI trong APU AMD, tức nhiệt lõi chip **[I]**. Vì vậy mức 60 có thể quá thấp, và cảm biến có thể không trả lời khi chip ngủ sâu **[I]**.
-- Bộ nạp mục `1` nhận EC bản 5 và EC gốc; mục `2` nhận bản 6 và bản 5.
+- Bộ nạp mục `C` nhận EC bản 5 và EC gốc; mục `B` nhận bản 6 và bản 5.
 - **Quy tắc nhiệt độ bản 2**, xét `0x046B` khi cờ bằng `5Ah`: dưới 45 thì tắt quạt; từ 60 thì chạy đường cong gốc; từ 45 đến 59 thì giữ trạng thái trước. Vì vậy máy nóng lúc bắt đầu ngủ vẫn quay quạt tới khi nguội. Cảm biến trả 0, hoặc `0x0470` từ 60, thì quạt chạy. Mức 45 và 60 tự chọn, không phải số của hãng.
-- Loader không ghi `0x04B9`. Không thấy mã EC gốc hay DSDT nào dùng ô này.
+- Loader chỉ đọc `0x04B9`. Không thấy mã EC gốc hay DSDT nào dùng ô này.
 - PWM `0x1803` và `0x1807` không đổi. Cờ tắt thì ba hàm quạt cho kết quả giống bản hãng ở mọi mức nhiệt đã mô phỏng **[V, mô phỏng 8051]**.
 - Bản 1: khi đang ngủ mà cảm biến lỗi và trả về 0, quạt vẫn tắt. Bản 2 và 3 cho quạt chạy, bản 5 không xét cảm biến, bản 6 để quạt tắt.
 - `0xA6B4` giữ nguyên bản hãng, vì ba hàm PWM và `0xA51B` trong đoạn chưa duyệt tới đều gọi nó **[V]**.
 - Bảng GPIO tại `0x2B27` đặt chân A2 và A5 ở chế độ chức năng, A1 là output **[V]**. Vì vậy `0x1804` và `0x1807` có vẻ đều ra chân thật, `0x1803` thì không **[I]**.
 - **Windows có gọi `UPHK` [V, ảnh chụp máy thật].** Sau một lần thử mức `D`: tắt màn hình 1, standby 2, low power 6, wake 2, cờ về 0. Lúc thức: `0x6B` = 34, `0x70` = 0, RPM = 0.
 - **PWM `0x1804` = 0 làm quạt dừng hẳn [V, người dùng xác nhận trên máy thật, 24/12/2026].** Mục `F` đọc lại được `0xD1C8 = A5h` và `0x1804 = 0` qua I2EC, nên ánh xạ host của hai ô này đúng.
-- **Rủi ro mất máy:** chưa biết cách cứu EC từ bên ngoài (mục 8). Ngày 24/12/2026, người dùng đã đọc cảnh báo này và yêu cầu thêm mục nạp EC vào USB. Vẫn nên thử mức `D` trước.
+- **Rủi ro mất máy:** chưa biết cách cứu EC từ bên ngoài (mục 8). Ngày 24/12/2026, người dùng đã đọc cảnh báo này và yêu cầu thêm mục nạp EC vào USB.
 - Bản 1: máy lúc thức hoạt động bình thường sau khi nạp (người dùng báo, 24/12/2026).
 - Sau khi nạp: dump lại, chỉ được lệch với file đã nạp ở `0x4D` và `0x1B000–0x1FFFF`.
 
@@ -631,7 +639,7 @@ for ram in 16G 32G 64G; do
 done
 ```
 
-- Chạy `python3 -B tools/test_firmware.py` và `python3 -B -O tools/test_firmware.py` sau khi sửa công cụ. Kiểm thử chạy trên dữ liệu trong RAM và file tạm, gồm cả sai hash, sai bản RAM, sai checksum, bản sao lệch, slot lệch, sai bank, bảng ngắt và từ chối ghi đè.
+- Chạy `python3 -B tools/test_firmware.py` và `python3 -B -O tools/test_firmware.py` sau khi sửa công cụ, lần lượt từng lệnh: trên macOS hai `acpiexec` chạy cùng lúc dùng chung semaphore và làm hỏng kết quả. Kiểm thử chạy trên dữ liệu trong RAM và file tạm, gồm cả sai hash, sai bản RAM, sai checksum, bản sao lệch, slot lệch, sai bank, bảng ngắt và từ chối ghi đè.
 - `check` trên EC gốc cho 1241 điểm vào, 34026 byte mã được duyệt, 56170 byte khác FFh. Khoảng 22,5 KB còn lại là dữ liệu hoặc mã chưa duyệt tới. Đây là kiểm tra bố cục giới hạn. Không kiểm tính đúng của bản patch, checksum EC hay an toàn khi nạp.
 - `func` đi theo nhánh trực tiếp, có thể gộp cả hàm được nhảy tới. `calls` tính cả LJMP/AJMP. `calls A5D4` trả về `0:A28A` tại `A2B4`. Cùng lệnh có thể xuất hiện ở nhiều điểm vào. Đối chiếu theo bank và PC. Bank 1 dùng `1:ADDR`.
 - `xref` tìm `MOV DPTR,#addr` trong mã đã duyệt, rồi in thêm dòng `unreached bytes` cho chuỗi byte trùng ở nơi khác. Phải xem các dòng này trước khi kết luận "không có tham chiếu". `calls` chỉ liệt kê lệnh gọi và nhảy trực tiếp. Hàm được gọi qua bảng ngắt hoặc bảng con trỏ (0x2A48, 0x2CCB, 0x3664) không hiện caller của đường đó, ví dụ `calls 0117` không in gì. Kết quả rỗng không chứng minh mã chết. Vẫn có thể sót nhảy gián tiếp, địa chỉ tính qua DPL/DPH hoặc `INC DPTR`. Lệnh nạp DPTR chưa chứng minh thao tác đọc hay ghi XDATA.
@@ -715,7 +723,7 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 | Đường cong quạt mặc định, dòng sạc | EC 0xA5D4, 0xABCB | Patch image EC. Hỏng thì cần cách nạp EC bên ngoài |
 | Logo | FFS 0x1000108, mục 4.3 | Giữ cấu trúc FV, FFS, section và BMP. Giải nén lại để kiểm tra |
 | Mở menu ẩn | IFR của Setup, dữ liệu AMITSE | Trong DXE FV nén và vùng ký: phá chữ ký capsule |
-| Sửa ACPI/DSDT | file `C118F50D` | Dùng loader USB ở mục 4.9, không cần flash. Sửa trong ROM thì như dòng trên |
+| Sửa ACPI/DSDT | file `C118F50D` | Dùng loader ở mục 4.9, không cần flash. Sửa trong ROM thì như dòng trên |
 | Cấu hình RAM (APCB) | mục 4.2 | Sửa đủ bản sao, tính lại checksum. Rủi ro không khởi động được cao nhất |
 
 ### Quy trình patch EC
@@ -755,7 +763,7 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 
 ## 9. Việc còn mở
 
-- Kết quả ba bản loader trên máy thật; thứ gì đánh thức CPU khi ngủ (mục 4.9).
+- Loader mới trên máy thật: chiều xoay màn hình, Secure Boot, mục `D` cùng menu F7, hai script cài, boot Linux; thứ gì đánh thức CPU khi ngủ (mục 4.9).
 - Trạng thái fuse PSB, model và điện áp chip SPI, mã chính xác của chip EC (cần máy thật). Nhánh `/S` của `ifu` in dòng `SPIDeviceID=` (hàm `0x2C74`) **[V]**; chụp màn hình khi dump để có ID này. Đây là ID của flash, chưa chắc suy ra được mã chip EC **[I]**.
 - ROM Armor có bật không.
 - Menu BIOS nào thực sự hiện trên máy (cần ảnh chụp các tab).

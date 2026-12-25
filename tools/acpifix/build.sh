@@ -1,21 +1,30 @@
 #!/bin/sh
-# Build the USB loader and the EC flash kits. Copy out/EFI and out/ecflash to a FAT32 (MBR) drive.
+# Build the loader and the USB kit. Copy everything in out/usb to a FAT32 (MBR) drive.
 # Needs iasl, clang and an lld-link (LLVM, or the rust-lld of a Rust toolchain).
-# tools/test_firmware.py checks that the C patcher and patch_acpi.py agree.
+# Memtest86+ (GPL-2.0) is downloaded once and checked. tools/test_firmware.py tests the parts.
 set -eu
 cd "$(dirname "$0")"
 LLD=${LLD:-$(command -v lld-link || ls "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin/rust-lld 2>/dev/null | head -1)}
 [ -n "$LLD" ] || { echo "ERROR: lld-link not found" >&2; exit 1; }
-mkdir -p out
+USB=out/usb
+rm -rf "$USB"
+mkdir -p "$USB/EFI/BOOT" "$USB/EFI/AS01"
 python3 -B ../patch_acpi.py --header > out/patches.h
 python3 -B build_ecflash.py
 iasl -p out/signal uphk.asl > out/iasl.log || { cat out/iasl.log >&2; exit 1; }
-iasl -D DIRECT -p out/direct uphk.asl > out/iasl.log || { cat out/iasl.log >&2; exit 1; }
-for t in signal direct; do echo "static const u8 AML_$t[] = {"; xxd -i < out/$t.aml; echo "};"; done > out/uphk.h
+{ echo "static const u8 AML_signal[] = {"; xxd -i < out/signal.aml; echo "};"; } > out/uphk.h
+{ echo "static const u8 FONT[] = {"; xxd -i < font.bin; echo "};"; } > out/font.h
 FLAGS="-std=c11 -Wall -Wextra -Werror -O1 -Iout ${EXTRA:-}"
-mkdir -p out/EFI/BOOT
 clang --target=x86_64-unknown-windows $FLAGS -ffreestanding -fno-builtin -fno-stack-protector \
     -mno-red-zone -mno-stack-arg-probe -c acpifix.c -o out/acpifix.o
 "$LLD" -flavor link /nologo /subsystem:efi_application /entry:efi_main /nodefaultlib /Brepro \
-    /out:out/EFI/BOOT/BOOTX64.EFI out/acpifix.o
-shasum -a 256 out/EFI/BOOT/BOOTX64.EFI
+    /out:"$USB/EFI/BOOT/BOOTX64.EFI" out/acpifix.o
+
+MEMTEST=out/mt86plus_9.20.binaries.zip
+[ -f "$MEMTEST" ] || { curl -fsSL -o "$MEMTEST.part" https://www.memtest.org/download/v9.20/mt86plus_9.20.binaries.zip && mv "$MEMTEST.part" "$MEMTEST"; }
+echo "343618e528bc8960c29a99eed86a35b78f39f39cf15ca21395e4876b26e5b3e3  $MEMTEST" | shasum -a 256 -c - >/dev/null
+unzip -p "$MEMTEST" mt86p_920_x86_64_unsigned > "$USB/EFI/AS01/memtest.efi"
+
+cp install_linux.sh install_windows.bat "$USB/"
+(cd "$USB" && find EFI -type f | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
+shasum -a 256 "$USB/EFI/BOOT/BOOTX64.EFI"

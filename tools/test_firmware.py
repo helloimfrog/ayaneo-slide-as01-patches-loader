@@ -215,36 +215,33 @@ class ACPITests(unittest.TestCase):
                 self.assertFalse((tmp / "no").exists())
 
     @unittest.skipUnless(which("clang"), "clang not installed")
-    def test_fan_stop_test(self):
+    def test_loader_recognizes_the_ec(self):
+        """The probe tells the EC images apart and always leaves the flag clear and the fan as it was."""
         with TemporaryDirectory() as tmp:
             program = host_test(Path(tmp))
-            for case, result, stopped in (
-                ((34, 0, 0x4D, 0), "DONE", True),
-                ((34, 0, 0x80, 0), "DONE", True),
-                ((34, 0xA5, 0, 0), "DONE", True),  # left in manual mode by other software
-                ((34, 0, 0x4D, 1), "STOPPED EARLY", True),
-                ((34, 0, 0x4D, 2), "NOT VALID", True),
-                ((34, 0, 0x4D, 3), "SKIPPED", False),
-                ((34, 0, 0x4D, 4), "SKIPPED", False),
-                ((55, 0, 122, 0), "SKIPPED", False),
-                ((0, 0, 0x4D, 0), "SKIPPED", False),
-                ((34, 0x12, 0x4D, 0), "SKIPPED", False),
-            ):
-                with self.subTest(case=case):
-                    out = run([program, "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split("\n")
-                    writes = [line for line in out if line.startswith("W ")]
-                    self.assertTrue(set(writes) <= {"W D1C8 A5", "W D1C8 00", "W 1804 00", "W 1804 4D", "W 1804 80"}, writes)
-                    self.assertTrue(any(line.startswith(result) for line in out), out)
-                    self.assertEqual("W 1804 00" in writes, stopped)
-                    if stopped:  # ends in automatic mode with the fan on
-                        self.assertEqual(writes[-1], "W D1C8 00")
-                        self.assertRegex(out[-2], r"^END 0 [1-9]")
+            states = {}
+            for kind in range(4):  # vendor, modified, silent, other version
+                for flag in (0, 0x5A):
+                    out = run([program, "ec", str(kind), str(flag)], capture_output=True, text=True, check=True, timeout=20).stdout.split()
+                    result = dict(zip(out[::2], map(int, out[1::2])))
+                    if kind < 2:  # the loader does not probe or write to an EC that it does not know
+                        self.assertLessEqual(result["MS"], 11000, (kind, out))
+                        self.assertEqual((result["FLAG"], result["PWM"], result["KEPT"]), (0, 77, 0), (kind, out))
                     else:
-                        self.assertEqual(writes, [])
-            for case, want in (((40, 0xA5, 0, 5), ["W 1804 4D", "W D1C8 00", "RECOVER 1 0", "END 0 77"]),
-                               ((40, 0, 0x4D, 5), ["RECOVER 0 0", "END 0 77"])):
-                out = run([program, "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split()
-                self.assertEqual(out, " ".join(want).split())
+                        self.assertEqual(result["FLAG"], flag, (kind, out))
+                    states.setdefault(kind, set()).add(result["STATE"])
+            self.assertTrue(all(len(s) == 1 for s in states.values()), states)
+            self.assertNotIn(states[1], [states[0], states[2], states[3]])
+
+    @unittest.skipUnless(which("clang"), "clang not installed")
+    def test_loader_sha256(self):
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            program = host_test(tmp)
+            for size in (1, 55, 56, 63, 64, 65, 119, 120, 100003):
+                (tmp / "in").write_bytes(self.roms["32G"][0x1000000:0x1000000 + size])
+                out = run([program, tmp / "in", "-", "sha"], capture_output=True, text=True, check=True).stdout
+                self.assertEqual(out, sha256((tmp / "in").read_bytes()).hexdigest(), size)
 
     def test_rom_builder(self):
         rom = self.roms["32G"]
@@ -309,58 +306,37 @@ def run_8051(code, pc, xdata):
 
 @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
 class StandbyHookTests(unittest.TestCase):
-    """uphk.asl in acpiexec. The direct build runs on a model of ports 4E/4F."""
+    """uphk.asl in acpiexec."""
     EC = "\\_SB.PCI0.SBRG.EC0."
-    STOP, AUTO = ["D1C8A5", "180400"], ["18044D", "D1C800"]
 
     # Linux s2idle.c: functions 2-5 of the AMD UUID are masked out on this DSDT, so only the
     # Microsoft UUID is used. The second order is for a kernel that calls both.
     LINUX = (([3, 7, 5], [6, 8, 4]), ([5, 7, 3, 3, 7, 5], [4, 6, 8, 4, 8, 6]))
 
-    def calls(self, commands, defines=("-D", "DIRECT", "-D", "TRACE")):
-        """Run commands on DSDT + standby table; return the EC writes and the output."""
+    def calls(self, commands):
+        """Run commands on DSDT + standby table; return the output."""
         with TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "dsdt.asl").write_text(
                 'DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Scope (\\_SB) { Device (PCI0) { Name (_ADR, 1) Device (SBRG) { Name (_ADR, 1)'
                 ' Device (EC0) { Name (_HID, EisaId ("PNP0C09")) } } } } }')
-            run(["iasl", "-p", tmp / "dsdt", tmp / "dsdt.asl"], check=True, capture_output=True)
-            run(["iasl", *defines, "-p", tmp / "uphk", stock.TOOLS / "acpifix/uphk.asl"],
-                check=True, capture_output=True)
+            for source in (tmp / "dsdt.asl", stock.TOOLS / "acpifix/uphk.asl"):
+                run(["iasl", "-p", tmp / source.stem, source], check=True, capture_output=True)
             script = ";".join(f"evaluate {self.EC}{c}" for c in commands)
             out = run(["acpiexec", "-b", script, tmp / "dsdt.aml", tmp / "uphk.aml"],
                       capture_output=True, text=True, cwd=tmp, timeout=30).stdout
         self.assertNotIn("Exception", out.split("evaluate", 1)[-1])
-        return [f"{int(v, 16) & 0xFFFFFF:06X}" for v in re.findall(r"ACPI Debug:\s+(?:0x)?([0-9A-F]+)", out)], out
-
-    def test_fan_stops_and_always_returns(self):
-        for commands, want in (
-            (["UPTT 0x22", "UPHK 3", "UPHK 7"], []),
-            (["UPTT 0x22", "UPHK 5"], self.STOP),
-            (["UPTT 0x22", "UPHK 5", "UPHK 5", "UPHK 6"], self.STOP + self.AUTO),
-            (["UPTT 0x22", "UPHK 5", "UPHK 6", "UPHK 8", "UPHK 4"], self.STOP + self.AUTO),
-            (["UPTT 0x22", "UPHK 5", "UPHK 8"], self.STOP + self.AUTO),
-            (["UPTT 0x22", "UPHK 5", "UPHK 4"], self.STOP + self.AUTO),
-            (["UPTT 0x22", "UPHK 5", "UPHK 6", "UPTT 0x32", "UPHK 5"], self.STOP + self.AUTO),
-            (["UPTT 0x32", "UPHK 5", "UPHK 6"], []),
-            (["UPTT 0", "UPHK 5", "UPHK 6"], []),
-            (["UPTT 0x22", "UPHK 0", "UPHK 6", "UPHK 8", "UPHK 4"], []),
-        ):
-            with self.subTest(commands=commands):
-                writes, out = self.calls(commands)
-                self.assertEqual(writes, want, out)
+        return out
 
     def test_linux_call_order(self):
         for enter, leave in self.LINUX:
-            enter, leave = ([f"UPHK {n}" for n in part] for part in (enter, leave))
             with self.subTest(enter=enter):
-                writes, out = self.calls(["UPTT 0x22", *enter, *leave])
-                self.assertEqual(writes, self.STOP + self.AUTO, out)
+                enter, leave = ([f"UPHK {n}" for n in part] for part in (enter, leave))
                 self.assertEqual(self.flags([*enter, "?", *leave, "?"]), [0x5A, 0])
 
     def flags(self, commands):
-        """Default build (menu E): the flag for the modified EC at each "?"."""
-        out = self.calls([c.replace("?", "UPFL") for c in commands], ())[1]
+        """The flag for the modified EC at each "?"."""
+        out = self.calls([c.replace("?", "UPFL") for c in commands])
         return [int(v, 16) for v in re.findall(r"UPFL.*?\[Integer\] = ([0-9A-F]+)", out, re.S)]
 
     def test_flag_is_set_on_standby_entry_without_low_power(self):
@@ -368,7 +344,7 @@ class StandbyHookTests(unittest.TestCase):
         self.assertEqual(self.flags(["UPHK 5", "UPHK 6", "UPHK 5", "?", "UPHK 4", "?"]), [0x5A, 0])
 
     def test_wake_report(self):
-        out = self.calls(["UPHK 3", "UPHK 7", "UPHK 8", "UPX2", "UPSC"], ())[1]
+        out = self.calls(["UPHK 3", "UPHK 7", "UPHK 8", "UPX2", "UPSC"])
         values = [int(v, 16) for v in re.findall(r"UP(?:X2|SC).*?\[Integer\] = ([0-9A-F]+)", out, re.S)]
         self.assertEqual(values, [0x5A, 0], out)
 
@@ -455,6 +431,12 @@ class SleepFanTests(unittest.TestCase):
                     self.assertEqual(now[0x1804], want, (manual, t, flag, degrees))
                 self.assertEqual(now[0x04B9], 0)
 
+    def test_loader_probe_byte(self):
+        """The loader tells the images apart by 04B9h, which only the modified one writes in standby."""
+        for flag, kept in ((0x5A, 0x33), (0, 0)):
+            self.assertEqual(self.fans(self.mod, 41, flag=flag)[0x04B9], kept)
+            self.assertEqual(self.fans(self.stock, 41, flag=flag)[0x04B9], 0)
+
     def test_flag_does_not_survive_power_off_or_reset(self):
         for state in set(range(256)) - {1}:
             got = self.fans(self.mod, 80, flag=0x5A, state=state)
@@ -497,6 +479,25 @@ class AFUScriptTests(unittest.TestCase):
     def test_verify_script_never_writes(self):
         text = (stock.ROOT / "tools/afu_verify.bat").read_text("ascii")
         self.assertEqual(re.findall(r"^AFUWINx64\.exe (.*)$", text, re.M), ['"%ROM%" /D'])
+
+
+class InstallerTests(unittest.TestCase):
+    FOLDER = stock.TOOLS / "acpifix"
+
+    def test_linux_script(self):
+        run(["sh", "-n", self.FOLDER / "install_linux.sh"], check=True)
+        text = (self.FOLDER / "install_linux.sh").read_text("ascii")
+        # The vendor shell and flash tool must never get a signature that Secure Boot accepts.
+        self.assertEqual(set(re.findall(r"^\s*for f in (.*?); do s?b?", text, re.M)), {"loader memtest"})
+        self.assertLess(text.index("exit 2"), text.index("efibootmgr -q -c"))
+
+    def test_windows_script(self):
+        raw = (self.FOLDER / "install_windows.bat").read_bytes()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
+        text = raw.decode("ascii")
+        self.assertEqual(text.count("Set-AuthenticodeSignature"), 1)
+        self.assertIn("@(@('EFI\\BOOT\\BOOTX64.EFI', 'loader'), @('EFI\\AS01\\memtest.efi', 'memtest'))", text)
+        self.assertIn("-KeyExportPolicy NonExportable", text)
 
 
 if __name__ == "__main__":
