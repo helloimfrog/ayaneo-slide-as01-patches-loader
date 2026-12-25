@@ -3,11 +3,17 @@ from contextlib import redirect_stdout
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
+import re
+from shutil import which
+from subprocess import run
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import build_bios_acpi
+import build_ec_sleepfan
 import ec8051
+import patch_acpi
 import verify_stock as stock
 
 
@@ -117,6 +123,377 @@ class StockTests(unittest.TestCase):
         data[0x1D00000] ^= 1
         with self.assertRaisesRegex(ValueError, "PEI copies"):
             stock.check_bios(data, "32G")
+
+
+class ACPITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.roms = {v: next((stock.ROOT / "bios" / v).glob("E.AS01_*")).read_bytes() for v in stock.VARIANTS}
+        cls.fv = build_bios_acpi.unpack(cls.roms["32G"])
+        cls.tables = {g: cls.table(cls.fv, g) for g in patch_acpi.GROUPS}
+
+    @staticmethod
+    def table(fv, group):
+        start, size = build_bios_acpi.TABLES[group]
+        return fv[start:start + size]
+
+    def test_only_expected_bytes_change(self):
+        expected = {
+            "ac": [9, 0x7DFF, 0x7FF5, 0x7FF6, 0x7FF7, 0x800A, 0x800B, 0x800C, 0x82C6,
+                   0x84EE, 0x84EF, 0x84F0, 0x8537, 0x8538, 0x8539],
+            "button": [9, 0x86D],
+        }
+        for group, old in self.tables.items():
+            new = patch_acpi.apply(old, group)
+            changed = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
+            self.assertEqual((len(new), sum(new) % 256), (len(old), 0))
+            if group in expected:
+                self.assertEqual(changed, expected[group])
+            else:
+                self.assertTrue(set(changed) <= {9, *range(0x75F9, 0x76FF)})
+
+    def test_other_ram_variants_have_the_same_tables(self):
+        for variant in ("16G", "64G"):
+            fv = self.roms[variant]
+            data = build_bios_acpi.lzma.LZMADecompressor().decompress(fv[build_bios_acpi.START:build_bios_acpi.END])
+            for group, table in self.tables.items():
+                self.assertEqual(data.count(table), 1, (variant, group))
+
+    def test_refuses_wrong_or_patched_tables(self):
+        for group, table in self.tables.items():
+            with self.assertRaisesRegex(ValueError, "already patched"):
+                patch_acpi.apply(patch_acpi.apply(table, group), group)
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                patch_acpi.apply(table[:-1] + bytes([table[-1] ^ 1]), group)
+            with self.assertRaisesRegex(ValueError, "length"):
+                patch_acpi.apply(table[:-1], group)
+        with self.assertRaisesRegex(ValueError, "wrong table"):
+            patch_acpi.apply(self.tables["ac"], "button")
+
+    def test_signal_is_only_for_the_rom(self):
+        self.assertNotIn("signal", patch_acpi.header())
+        new = patch_acpi.apply(self.tables["ac"], "signal")
+        self.assertEqual((len(new), sum(new) % 256, new.count(b"UPHK"), new.count(b"ECWT")), (34326, 0, 1, 0))
+        changed = {i for i, (a, b) in enumerate(zip(self.tables["ac"], new)) if a != b}
+        self.assertTrue(changed <= {9, *range(0x8244, 0x827D)})
+
+    @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+    def test_patched_dsdt_sets_the_standby_flag(self):
+        """The whole patched DSDT in acpiexec: the flag after each call, and AC state with the EC bit clear."""
+        table = self.tables["ac"]
+        for group in ("ac", "touch", "signal"):
+            table = patch_acpi.apply(table, group)
+        ec, calls = "\\_SB.PCI0.SBRG.EC0.", (3, 7, 5, 6, 0, 3, 8, 5, 4, 7, 6, 4)
+        with TemporaryDirectory() as tmp:
+            (Path(tmp) / "d.aml").write_bytes(table)
+            script = ";".join(f"evaluate {ec}UPHK {n};evaluate {ec}UPFL" for n in calls)
+            out = run(["acpiexec", "-b", script + f";evaluate {ec}ADP1._PSR;evaluate {ec}ADP1._STA;evaluate \\_SB.ACAD._STA",
+                       Path(tmp) / "d.aml"], capture_output=True, text=True, cwd=tmp, timeout=40).stdout
+        flags = [int(v, 16) for v in re.findall(r"UPFL.*?\[Integer\] = ([0-9A-F]+)", out, re.S)]
+        self.assertEqual(flags, [0, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0, 0x5A, 0, 0x5A, 0x5A, 0], out[-3000:])
+        self.assertRegex(out, r"(?s)ACAD\._STA.*?\[Integer\] = 0+\b")
+
+    @unittest.skipUnless(which("clang"), "clang not installed")
+    def test_c_patcher_matches_python(self):
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "patches.h").write_text(patch_acpi.header())
+            run(["clang", "-DHOST_TEST", f"-I{tmp}", stock.TOOLS / "acpifix/acpifix.c", "-o", tmp / "t"], check=True)
+            for number, (group, table) in enumerate(self.tables.items()):
+                (tmp / "in").write_bytes(table)
+                self.assertEqual(run([tmp / "t", tmp / "in", tmp / "out", str(number)]).returncode, 0)
+                self.assertEqual((tmp / "out").read_bytes(), patch_acpi.apply(table, group))
+                self.assertEqual(run([tmp / "t", tmp / "out", tmp / "no", str(number)]).returncode, 1)
+                (tmp / "in").write_bytes(table[:-1] + bytes([table[-1] ^ 1]))
+                self.assertEqual(run([tmp / "t", tmp / "in", tmp / "no", str(number)]).returncode, 1)
+                self.assertFalse((tmp / "no").exists())
+
+    def test_fan_stop_test(self):
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "patches.h").write_text(patch_acpi.header())
+            run(["clang", "-DHOST_TEST", f"-I{tmp}", stock.TOOLS / "acpifix/acpifix.c", "-o", tmp / "t"], check=True)
+            for case, result, stopped in (
+                ((34, 0, 0x4D, 0), "DONE", True),
+                ((34, 0, 0x80, 0), "DONE", True),
+                ((34, 0xA5, 0, 0), "DONE", True),  # left in manual mode by other software
+                ((34, 0, 0x4D, 1), "STOPPED EARLY", True),
+                ((34, 0, 0x4D, 2), "NOT VALID", True),
+                ((34, 0, 0x4D, 3), "SKIPPED", False),
+                ((34, 0, 0x4D, 4), "SKIPPED", False),
+                ((55, 0, 122, 0), "SKIPPED", False),
+                ((0, 0, 0x4D, 0), "SKIPPED", False),
+                ((34, 0x12, 0x4D, 0), "SKIPPED", False),
+            ):
+                with self.subTest(case=case):
+                    out = run([tmp / "t", "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split("\n")
+                    writes = [line for line in out if line.startswith("W ")]
+                    self.assertTrue(set(writes) <= {"W D1C8 A5", "W D1C8 00", "W 1804 00", "W 1804 4D", "W 1804 80"}, writes)
+                    self.assertTrue(any(line.startswith(result) for line in out), out)
+                    self.assertEqual("W 1804 00" in writes, stopped)
+                    if stopped:  # ends in automatic mode with the fan on
+                        self.assertEqual(writes[-1], "W D1C8 00")
+                        self.assertRegex(out[-2], r"^END 0 [1-9]")
+                    else:
+                        self.assertEqual(writes, [])
+            for case, want in (((40, 0xA5, 0, 5), ["W 1804 4D", "W D1C8 00", "RECOVER 1 0", "END 0 77"]),
+                               ((40, 0, 0x4D, 5), ["RECOVER 0 0", "END 0 77"])):
+                out = run([tmp / "t", "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split()
+                self.assertEqual(out, " ".join(want).split())
+
+    def test_rom_builder(self):
+        rom = self.roms["32G"]
+        out, changes = build_bios_acpi.build(rom, ["ac"])
+        start, end = build_bios_acpi.START, build_bios_acpi.END
+        self.assertEqual((out[:start], out[end:]), (rom[:start], rom[end:]))
+        self.assertEqual(len(changes), 15)
+        everything, changes = build_bios_acpi.build(rom, list(patch_acpi.ROM_GROUPS))
+        self.assertEqual((everything[:start], everything[end:]), (rom[:start], rom[end:]))
+        dsdt, gpio = build_bios_acpi.TABLES["ac"][0], build_bios_acpi.TABLES["button"][0]
+        allowed = {dsdt + 9, *(dsdt + i for i in (0x7DFF, *range(0x7FF5, 0x800D), 0x82C6, *range(0x84EE, 0x853A))),
+                   *range(dsdt + 0x75F9, dsdt + 0x76FF), *range(dsdt + 0x8244, dsdt + 0x827D), gpio + 9, gpio + 0x86D}
+        self.assertTrue({at for at, _, _ in changes} <= allowed)
+        for variant in ("16G", "64G"):
+            with self.assertRaisesRegex(ValueError, "main FV"):
+                build_bios_acpi.build(self.roms[variant], ["ac"])
+        with self.assertRaisesRegex(ValueError, "as01-dump"):
+            build_bios_acpi.main(["x", "in.rom", "/tmp/out.rom"])
+
+
+
+def run_8051(code, pc, xdata):
+    """Run bank 0 code until its RET. Only the opcodes of the fan routines; anything else fails."""
+    a = b = c = dptr = steps = 0
+    stack = [None]
+    while pc is not None:
+        steps += 1
+        if steps > 500:
+            raise AssertionError("no RET")
+        op, x, y = code[pc], code[pc + 1], code[pc + 2]
+        rel = x - 256 if x > 127 else x
+        if op == 0x00: pc += 1
+        elif op == 0x90: dptr = x << 8 | y; pc += 3
+        elif op == 0xE0: a = xdata[dptr]; pc += 1
+        elif op == 0xF0: xdata[dptr] = a; pc += 1
+        elif op == 0xE4: a = 0; pc += 1
+        elif op == 0x74: a = x; pc += 2
+        elif op == 0x7F: pc += 2  # MOV R7: not used by this code
+        elif op == 0x64: a ^= x; pc += 2
+        elif op == 0x24: c, a = divmod(a + x, 256); pc += 2
+        elif op == 0x94: value = a - x - c; c = int(value < 0); a = value & 255; pc += 2
+        elif op == 0x54: a &= x; pc += 2
+        elif op == 0x44: a |= x; pc += 2
+        elif op == 0x04: a = (a + 1) & 255; pc += 1
+        elif op == 0x80: pc += 2 + rel
+        elif op == 0xB4: c = int(a < x); pc += 3 + ((y ^ 128) - 128) * (a != x)
+        elif op == 0x20 and x == 0xE4: pc += 3 + ((y ^ 128) - 128) * bool(a & 16)
+        elif op == 0xD3: c = 1; pc += 1
+        elif op == 0xC3: c = 0; pc += 1
+        elif op == 0x75 and x == 0xF0: b = y; pc += 3
+        elif op == 0xA4: b, a = divmod(a * b, 256); c = 0; pc += 1
+        elif op == 0x60: pc += 2 + rel * (a == 0)
+        elif op == 0x70: pc += 2 + rel * (a != 0)
+        elif op == 0x40: pc += 2 + rel * (c == 1)
+        elif op == 0x50: pc += 2 + rel * (c == 0)
+        elif op == 0x30 and x == 0xE7: pc += 3 + (0 if a & 128 else (y ^ 128) - 128)
+        elif op == 0x02: pc = x << 8 | y
+        elif op == 0x12: stack.append(pc + 3); pc = x << 8 | y
+        elif op == 0x22: pc = stack.pop()
+        else: raise AssertionError(f"opcode {op:#x} at {pc:#x}")
+    return xdata
+
+
+@unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+class StandbyHookTests(unittest.TestCase):
+    """uphk.asl in acpiexec. The direct build runs on a model of ports 4E/4F."""
+    EC = "\\_SB.PCI0.SBRG.EC0."
+    STOP, AUTO = ["D1C8A5", "180400"], ["18044D", "D1C800"]
+
+    # Linux s2idle.c: functions 2-5 of the AMD UUID are masked out on this DSDT, so only the
+    # Microsoft UUID is used. The second order is for a kernel that calls both.
+    LINUX = (([3, 7, 5], [6, 8, 4]), ([5, 7, 3, 3, 7, 5], [4, 6, 8, 4, 8, 6]))
+
+    def calls(self, commands, defines=("-D", "DIRECT", "-D", "TRACE")):
+        """Run commands on DSDT + standby table; return the EC writes and the output."""
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "dsdt.asl").write_text(
+                'DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Scope (\\_SB) { Device (PCI0) { Name (_ADR, 1) Device (SBRG) { Name (_ADR, 1)'
+                ' Device (EC0) { Name (_HID, EisaId ("PNP0C09")) } } } } }')
+            run(["iasl", "-p", tmp / "dsdt", tmp / "dsdt.asl"], check=True, capture_output=True)
+            run(["iasl", *defines, "-p", tmp / "uphk", stock.TOOLS / "acpifix/uphk.asl"],
+                check=True, capture_output=True)
+            script = ";".join(f"evaluate {self.EC}{c}" for c in commands)
+            out = run(["acpiexec", "-b", script, tmp / "dsdt.aml", tmp / "uphk.aml"],
+                      capture_output=True, text=True, cwd=tmp, timeout=30).stdout
+        self.assertNotIn("Exception", out.split("evaluate", 1)[-1])
+        return [f"{int(v, 16) & 0xFFFFFF:06X}" for v in re.findall(r"ACPI Debug:\s+(?:0x)?([0-9A-F]+)", out)], out
+
+    def test_fan_stops_and_always_returns(self):
+        for commands, want in (
+            (["UPTT 0x22", "UPHK 3", "UPHK 7"], []),
+            (["UPTT 0x22", "UPHK 5"], self.STOP),
+            (["UPTT 0x22", "UPHK 5", "UPHK 5", "UPHK 6"], self.STOP + self.AUTO),
+            (["UPTT 0x22", "UPHK 5", "UPHK 6", "UPHK 8", "UPHK 4"], self.STOP + self.AUTO),
+            (["UPTT 0x22", "UPHK 5", "UPHK 8"], self.STOP + self.AUTO),
+            (["UPTT 0x22", "UPHK 5", "UPHK 4"], self.STOP + self.AUTO),
+            (["UPTT 0x22", "UPHK 5", "UPHK 6", "UPTT 0x32", "UPHK 5"], self.STOP + self.AUTO),
+            (["UPTT 0x32", "UPHK 5", "UPHK 6"], []),
+            (["UPTT 0", "UPHK 5", "UPHK 6"], []),
+            (["UPTT 0x22", "UPHK 0", "UPHK 6", "UPHK 8", "UPHK 4"], []),
+        ):
+            with self.subTest(commands=commands):
+                writes, out = self.calls(commands)
+                self.assertEqual(writes, want, out)
+
+    def test_linux_call_order(self):
+        for enter, leave in self.LINUX:
+            enter, leave = ([f"UPHK {n}" for n in part] for part in (enter, leave))
+            with self.subTest(enter=enter):
+                writes, out = self.calls(["UPTT 0x22", *enter, *leave])
+                self.assertEqual(writes, self.STOP + self.AUTO, out)
+                self.assertEqual(self.flags([*enter, "?", *leave, "?"]), [0x5A, 0])
+
+    def flags(self, commands):
+        """Default build (menu E): the flag for the modified EC at each "?"."""
+        out = self.calls([c.replace("?", "UPFL") for c in commands], ())[1]
+        return [int(v, 16) for v in re.findall(r"UPFL.*?\[Integer\] = ([0-9A-F]+)", out, re.S)]
+
+    def test_flag_is_set_on_standby_entry_without_low_power(self):
+        self.assertEqual(self.flags(["UPHK 3", "?", "UPHK 7", "?", "UPHK 5", "UPHK 6", "?", "UPHK 8", "?"]), [0, 0x5A, 0x5A, 0])
+        self.assertEqual(self.flags(["UPHK 5", "UPHK 6", "UPHK 5", "?", "UPHK 4", "?"]), [0x5A, 0])
+
+    def test_wake_report(self):
+        out = self.calls(["UPHK 3", "UPHK 7", "UPHK 8", "UPX2", "UPSC"], ())[1]
+        values = [int(v, 16) for v in re.findall(r"UP(?:X2|SC).*?\[Integer\] = ([0-9A-F]+)", out, re.S)]
+        self.assertEqual(values, [0x5A, 0], out)
+
+
+class SleepFanTests(unittest.TestCase):
+    """The three fan routines, vendor code against patched code, on every temperature."""
+    FANS = {0xA57E: 0x1803, 0xA2B4: 0x1804, 0xA62D: 0x1807}  # A2B4h: jump to the main fan
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stock = (stock.ROOT / "ec/ITE_Eii_00_AS01_A_V02001B.T6.bin").read_bytes()
+        cls.mod = build_ec_sleepfan.build(cls.stock)
+        cls.fifth = build_ec_sleepfan.build(cls.stock, build_ec_sleepfan.PATCHES_V5)
+
+    def fans(self, code, t1, t2=0, flag=0, state=1, manual=0, acpi=0x80, pwm=0x33, speed=0):
+        xdata = {0x046B: t1, 0x0470: t2, 0x04B0: flag, 0x00B0: state, 0x91C8: manual, 0x00D0: acpi, 0x04B9: speed,
+                 0x1803: 0x33, 0x1804: pwm, 0x1807: 0x33}
+        for routine in self.FANS:
+            run_8051(code, routine, xdata)
+        return xdata
+
+    def test_only_expected_bytes_change(self):
+        changed = [i for i, (a, b) in enumerate(zip(self.stock, self.mod)) if a != b]
+        self.assertEqual(len(self.mod), 0x20000)
+        self.assertTrue(set(changed) <= {0xA2B5, 0xA2B6, 0xA019, 0xA01A, 0xC465, 0xC466, *range(0xFCEE, 0xFCEE + 87 + 8)})
+        self.assertEqual(self.mod[0x4D], 0x7F)
+
+    def test_low_battery_keeps_the_pwm_setup(self):
+        def light(code, percent, charger, state, acpi):
+            return run_8051(code, 0x9FFC, {0x1609: charger, 0x00B0: state, 0x00D0: acpi, 0x050F: percent, 0x1601: 0,
+                                           0x1610: 0, 0x1611: 0, 0x180B: 0x0F, 0x180C: 2, 0x1853: 0, 0x1854: 0, 0x1855: 0})
+        for percent in range(101):
+            for charger in (0, 0x10):
+                for state in (0, 1):
+                    for acpi in (0, 0x80):
+                        args = (charger, state, acpi)
+                        old, new = light(self.stock, percent, *args), light(self.mod, percent, *args)
+                        broken = percent <= 15 and args == (0, 1, 0x80)
+                        self.assertEqual(old[0x180B] == 0x0E, broken, (percent, args))
+                        self.assertEqual((new[0x180B], new[0x180C]), (0x0F, 2))
+                        self.assertEqual(new, light(self.stock, 16, *args) | {0x050F: percent} if broken else old)
+
+    def test_matches_the_published_low_battery_patch(self):
+        only = build_ec_sleepfan.build(self.stock, [build_ec_sleepfan.BATTERY])
+        self.assertEqual(sha256(only).hexdigest(), "336d911a158b17d4160d1c26ae411aca8c6d94332bfdc5af705edb3d79233fce")
+
+    def test_simulator_reproduces_the_documented_curve(self):
+        for t in range(256):
+            want = 0x4D if t <= 50 else 0xFF if t >= 70 else (9 * t + 0x8B) & 255
+            self.assertEqual(self.fans(self.stock, t)[0x1804], want, t)
+
+    def test_awake_is_identical_to_the_vendor_image(self):
+        for t in range(256):
+            for t2 in (0, 45, 60, 70, 255):
+                for state in (0, 1, 3, 4, 5, 6, 0x81, 0x84):
+                    for flag in (0, 1, 0xA5, 0xFF):
+                        for manual, acpi in ((0, 0x80), (0xA5, 0x80), (0, 0)):
+                            args = (t, t2, flag, state, manual, acpi)
+                            want = self.fans(self.stock, *args)
+                            if state != 1:
+                                want[0x04B0] = 0
+                            self.assertEqual(self.fans(self.mod, *args), want, args)
+
+    def test_standby_stops_the_fan_below_90_degrees(self):
+        # (PWM, kept speed) -> (kept speed, limit): only a fan that runs with a speed kept waits for 75.
+        cases = {(0x33, 0): (0x33, 90), (0xFF, 0): (0xFF, 90), (0, 0): (0, 90), (0, 0x33): (0x33, 90),
+                 (0xFF, 0x33): (0x33, 75), (0x20, 0x33): (0x33, 75)}
+        for t in range(256):
+            for t2 in (0, 255):
+                for manual in (0, 0xA5):
+                    for acpi in (0, 0x80):
+                        for (pwm, speed), (kept, limit) in cases.items():
+                            args = (t, t2, 0x5A, 1, manual, acpi, pwm, speed)
+                            want = self.fans(self.stock, *args) | {0x1804: 255 * (t >= limit), 0x04B9: kept}
+                            self.assertEqual(self.fans(self.mod, *args), want, args)
+
+    def test_emergency_sequence_and_speed_after_standby(self):
+        hot = [(0x5A, 95, 0xFF), (0x5A, 80, 0xFF), (0x5A, 75, 0xFF), (0x5A, 74, 0), (0x5A, 89, 0), (0x5A, 90, 0xFF)]
+        for manual, t, back in ((0xA5, 40, 0x66), (0, 40, 0x4D), (0, 80, 0xFF)):
+            for standby in ([(0x5A, t, 0)] * 2, [(0x5A, 85, 0), *hot], hot):
+                now = {0x1804: 0x66, 0x04B9: 0}
+                for flag, degrees, want in ((0, t, back), *standby, (0, t, back), (0, t, back)):
+                    now = self.fans(self.mod, degrees, flag=flag, manual=manual, pwm=now[0x1804], speed=now[0x04B9])
+                    self.assertEqual(now[0x1804], want, (manual, t, flag, degrees))
+                self.assertEqual(now[0x04B9], 0)
+
+    def test_flag_does_not_survive_power_off_or_reset(self):
+        for state in set(range(256)) - {1}:
+            got = self.fans(self.mod, 80, flag=0x5A, state=state)
+            self.assertEqual((got[0x04B0], got[0x1804]), (0, 0), state)
+        # C462h: the replaced call (FB7Ch, stubbed with RET here) is still made, with R7 untouched.
+        self.assertEqual(self.mod[0xFB7C:0xFBE0], self.stock[0xFB7C:0xFBE0])
+        self.assertEqual(build_ec_sleepfan.RESET.hex(), "e49004b0f002fb7c")
+        old, new = (run_8051(code[:0xFB7C] + b"\x22" + code[0xFB7D:], 0xC462, {0x00D0: 0xFF, 0x04B0: 0x5A})
+                    for code in (self.stock, self.mod))
+        self.assertEqual((old, new), ({0x00D0: 0x7F, 0x04B0: 0x5A}, {0x00D0: 0x7F, 0x04B0: 0}))
+        self.assertEqual(self.fans(self.mod, 80, flag=new[0x04B0])[0x1804], 0xFF)
+
+    def test_fifth_image_is_reproduced(self):
+        self.assertEqual(sha256(self.fifth).hexdigest(), "4602c84cc67f1f9ae9f457a03c7c9916d4cdc4be7da74375bc5107a47e9230fa")
+
+    def test_refuses_other_input(self):
+        for bad in (self.mod, self.stock[:-1], bytes(0x20000)):
+            with self.assertRaises(ValueError):
+                build_ec_sleepfan.build(bad)
+
+
+
+class AFUScriptTests(unittest.TestCase):
+    def test_flash_script_checks_before_it_writes(self):
+        raw = (stock.ROOT / "tools/afu_flash.bat").read_bytes()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
+        text = raw.decode("ascii").replace("\r", "")
+        self.assertEqual(set(re.findall(r"(?:goto |call :)(\w+)", text)), set(re.findall(r"^:(\w+)", text, re.M)))
+        for name in ("WANT", "ORIG"):
+            self.assertRegex(text, rf'set "{name}=(NONE|[0-9a-f]{{64}})"')
+            self.assertLess(text.index(f'"%{name}%"=="NONE"'), text.index("AFUWINx64.exe bios-mod.rom"))
+        runs = re.findall(r"^AFUWINx64\.exe (.*)$", text, re.M)
+        self.assertEqual(runs, ["bios-mod.rom /D", "bios-mod.rom /p", "%NEW% /O"])
+        self.assertLess(text.index('"%OK%"=="FLASH"'), text.index("bios-mod.rom /p"))
+        # The read-back may only ignore what the machine rewrites by itself.
+        skip = re.compile("|".join(re.findall(r'/c:"(\^0[^"]+)"', text)))
+        ignored = {page for page in range(0x2000) if skip.match(f"{page << 12:08X}")}
+        machine = (0xC1, 0x121), (0x525, 0x526), (0x537, 0x577), (0x19C0, 0x1A00)
+        self.assertEqual(ignored, {page for a, b in machine for page in range(a, b)})
+
+    def test_verify_script_never_writes(self):
+        text = (stock.ROOT / "tools/afu_verify.bat").read_text("ascii")
+        self.assertEqual(re.findall(r"^AFUWINx64\.exe (.*)$", text, re.M), ['"%ROM%" /D'])
 
 
 if __name__ == "__main__":

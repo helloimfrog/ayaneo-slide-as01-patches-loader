@@ -10,7 +10,7 @@ Mức độ tin cậy của mỗi thông tin:
 
 Dòng không có nhãn: lấy từ mã, công cụ hoặc tài liệu hãng nhưng chưa được đối chiếu độc lập. Đọc lại byte hoặc mã trước khi dựa vào đó để patch.
 
-Phân tích tĩnh, cộng dump BIOS (bản 32G) và dump EC từ máy thật. **Chưa có gì được flash hay thử ghi trên máy thật.** [V] trên file chỉ áp dụng cho đúng SHA-256 ở mục 2. Offset file bắt đầu từ 0. Khoảng `[a, b)` kết thúc ngay trước b. Phân biệt offset file, CODE theo bank, XDATA, offset EC RAM và cổng I/O của host.
+Phân tích tĩnh, cộng dump BIOS (bản 32G) và dump EC từ máy thật. **Ngày 24/12/2026, người dùng đã nạp EC sửa (mục 5.10) lên một máy thật, máy bật lại được. BIOS chưa flash lần nào.** [V] trên file chỉ áp dụng cho đúng SHA-256 ở mục 2. Offset file bắt đầu từ 0. Khoảng `[a, b)` kết thúc ngay trước b. Phân biệt offset file, CODE theo bank, XDATA, offset EC RAM và cổng I/O của host.
 
 **Bắt đầu bằng `python3 tools/verify_stock.py` từ thư mục dự án.** Dừng nếu lỗi. Xem phạm vi kiểm tra ở mục 6. Không chạy BAT, EFI hoặc NSH để kiểm tra file.
 
@@ -26,7 +26,7 @@ Phân tích tĩnh, cộng dump BIOS (bản 32G) và dump EC từ máy thật. **
 6. **Mỗi patch phải có:** offset, byte cũ, byte mới, lý do, mức tin cậy. Ghi rõ bản RAM, SHA-256 đầu vào và đầu ra. Script phải kiểm tra kích thước, hash và toàn bộ byte cũ trước khi tạo file mới. Dừng nếu sai hoặc đích đã tồn tại.
 7. **Mỗi lần chỉ đổi một thứ**, và ưu tiên cách không cần flash (mục 7).
 8. Không flash file do `tools/ec8051.py split` tạo ra. File đó chỉ để phân tích.
-9. **Không quét, dò hay ghi thử I2EC (4E/4F).** Một byte `DDh` ghi vào XDATA `0x96F0` làm EC xóa flash của chính nó, mặc định tại địa chỉ 0 (mục 5.8). Khi người dùng yêu cầu, chỉ được ghi các XDATA sau: `0x91D1` (ngưỡng sạc), `0x9187` (cờ LED), `0x9170–0x9186` và `0x91B0–0x91C6` (dữ liệu LED và byte kích hoạt). Mọi địa chỉ khác đều cấm, kể cả các địa chỉ được nhắc tới ở mục 5. Ghi quá `0x91C6` hai byte là chạm cờ tắt điều khiển quạt `0x91C8`.
+9. **Không quét, dò hay ghi thử I2EC (4E/4F).** Một byte `DDh` ghi vào XDATA `0x96F0` làm EC xóa flash của chính nó, mặc định tại địa chỉ 0 (mục 5.8). Khi người dùng yêu cầu, chỉ được ghi các XDATA sau: `0x91D1` (ngưỡng sạc), `0x9187` (cờ LED), `0x9170–0x9186` và `0x91B0–0x91C6` (dữ liệu LED và byte kích hoạt). Ngoại lệ được người dùng cho phép ngày 24/12/2026: `0x91C8` và `0x1804`, chỉ trong mục `F`, phần cứu quạt kẹt của loader USB và bảng `UPHK` bản `DIRECT` (mục 4.9). Mọi địa chỉ khác đều cấm, kể cả các địa chỉ được nhắc tới ở mục 5. Ghi quá `0x91C6` hai byte là chạm cờ tắt điều khiển quạt `0x91C8`.
 
 ---
 
@@ -125,7 +125,14 @@ Chỉ chạy khi người dùng yêu cầu. `dump_bios_windows.bat` đã chạy 
 | `dump_bios_linux.sh info` | Slide, Linux | DMI, ACPI, biến UEFI, 256 byte EC RAM. Không dump BIOS |
 | `dump_bios_linux.sh compare A B` | máy bất kỳ | so hai dump BIOS. Vẫn trả mã 0 khi có dòng `OUTSIDE NVRAM` |
 | [dump_ec.nsh](tools/dump_ec.nsh) | Slide, UEFI Shell | `mm 66 DD` hai lần như script hãng, rồi `ifu /S 128 /j /k`. Đọc hai lần trong một lần chạy: `ec1.bin`, chờ một phím, rồi `ec2.bin` |
+| [collect_windows.bat](tools/collect_windows.bat) | Slide, Windows, quyền admin | chỉ đọc: thông tin sleep, driver, bảng ACPI đang chạy, minidump. Bản đầu đã chạy đúng trên máy thật. Bản có ghi ngắt lúc ngủ (`interrupts.etl`) và `powercfg /energy` cũng đã chạy đúng |
+| [deep_sleep_test.bat](tools/deep_sleep_test.bat) | Slide, Windows, quyền admin | tắt tạm bộ điều khiển `AZAL`, chờ một lần ngủ 3 phút, in số giây ngủ sâu rồi bật lại. Khởi động lại sau khi thử để có lại âm thanh Realtek. Đã chạy đúng trên máy thật |
+| [freeze_apps.bat](tools/freeze_apps.bat) | Slide, Windows, quyền admin | lần đầu bật lại driver `dam`, khởi động lại, lần sau đo một giấc ngủ: ứng dụng bị đóng băng bao lâu, công suất. Hoàn tác: `sc config dam start= disabled`. Đã chạy đúng trên máy thật |
+| [hibernate.bat](tools/hibernate.bat) | Slide, Windows, quyền admin | bật Hibernate, tắt Fast Startup, rồi ngủ đông một lần để thử. Hoàn tác: `powercfg /h off`. Chưa chạy trên máy thật |
+| [build_ec_sleepfan.py](tools/build_ec_sleepfan.py) | máy bất kỳ | dựng ảnh EC tắt quạt khi ngủ (mục 5.10). Không flash gì |
 | [dump_ec_startup.nsh](tools/dump_ec_startup.nsh) | USB dump EC | tự gọi `dump_ec.nsh` khi boot. Copy thành `EFI/BOOT/Startup.nsh` |
+| [afu_verify.bat](tools/afu_verify.bat) | Slide, Windows, quyền admin | `AFUWINx64 bios-mod.rom /D`: AFU kiểm file, **không ghi**. Bản cũ (cùng lệnh `/D`) đã chạy trên máy thật 25/12/2026, ảnh mod đạt mọi mục |
+| [afu_flash.bat](tools/afu_flash.bat) | Slide, Windows, quyền admin | kiểm SHA-256, `/D`, gõ `FLASH`, **ghi BIOS bằng `/p`**, rồi đọc lại chip để so. **Khóa luôn** (`WANT=NONE`): BIOS từ chối ảnh mod (mục 4.3). Bản này chưa chạy máy thật |
 
 - `/O` có mô tả "Save current ROM image to file" trong chuỗi của AFU **[V]**. Trên máy thật nó đọc đủ 32 MiB, hai lần giống hệt nhau **[V, dump]**.
 - Hai lần đọc AFU chỉ nên lệch trong `[0xC1000, 0x121000)` và `[0x19B0000, 0x1A00000)` **[I]**. Hai lần đọc bằng programmer khi máy tắt phải giống hệt.
@@ -204,7 +211,10 @@ Checksum APCB: byte tại `+0x10`, chọn sao cho tổng mọi byte trong độ 
 - Ví dụ ngoài các `Signed range` của capsule **[V]** gồm FV logo `[0x1000090, 0x1020090)`, EFS `[0x20000, 0x21000)`, vùng khóa Windows `[0x19B0000, 0x19C0000)` (**không được ghi đè**) và vùng FFh `[0xA43000, 0x1000000)`. Kiểm tra log đúng ROM trước mọi thay đổi. Phạm vi này không chứng minh vùng trống dùng được hoặc AFU chấp nhận.
 - **Chữ ký capsule trên dump:** UEFIExtract báo `Signature: invalid`, `Root signature: valid`, vì vùng ký gồm cả NVRAM, APCB và APOB mà máy tự ghi **[V, dump]**. Máy đó vẫn khởi động, nên chữ ký này có vẻ không được kiểm lúc boot **[I]**. Điều này không nói gì về PSB, mã đã sửa, hay việc AFU có nhận ảnh đó không.
 - **Logo [V]** nằm trong FFS `7BB28B99-61BB-11D5-9A5D-0090273FC14D` tại `0x1000108`, dài `0x45F`. Section GUID-defined tại `0x1000120`, dữ liệu LZMA `[0x1000138, 0x1000567)`. Sau giải nén, bỏ header raw 4 byte mới tới BMP 1920×1080, 4 bpp. Ghi BMP trực tiếp vào đầu FV sẽ phá header. Cảnh báo `IMG-012` tại `0x1000090` đã có trên cả ba bản gốc.
-- AFU hoặc BIOS nhiều khả năng từ chối ROM mod (có `SecSMIFlash`, `SecFlashUpdDXE`), khi đó cần programmer ngoài **[I]**.
+- BIOS từ chối ROM mod khi ghi bằng AFU (xem dưới). Muốn nạp ROM mod phải dùng programmer ngoài.
+- **Secure Flash đang bật [V, ảnh chụp máy thật].** AFU 5.15.02 in `System Secure Flash ... Enabled`. AFU có chuỗi `Secure Flash Rom Verify fail`, `Enable Secure Main BIOS Flashing`; `SmiFlash`, `FlashDriverSmm`, `PrepareWhiteListSmm` có chuỗi `AMD rom armor` **[V]**. **Ghi thật bị từ chối [V, ảnh chụp máy thật, 25/12/2026]:** người dùng chạy bản `afu_flash.bat` cũ (`/p /b /k /l /x`) với ảnh `e5dada4d…`, AFU dừng sau `Loading File To Verify Memory ... Done` với `18 - Error: Secure Flash Rom Verify fail.`, exit code 24. Không có dòng xóa hay ghi nào trên màn hình, nên có vẻ chip chưa bị đổi **[I]**; chưa đọc lại chip để xác nhận. Không có khóa để ký lại, nên **AFU không nạp được ảnh mod nào**. Không thử lại bằng cờ khác.
+- **`/D` đạt không có nghĩa là ghi được.** Ngày 25/12/2026 `/D` chạy trên máy thật với ảnh `e5dada4d…`: FFS Checksums, RomLayout, Capsule Header, File Size, ROM ID và Verification Status đều `Pass`, exit code 0 **[V, ảnh chụp máy thật]**. UEFIExtract báo cùng ảnh đó `Signature: invalid` **[V]**, nên `/D` có vẻ không kiểm chữ ký **[I]**. Nó chỉ cho biết file đúng cấu trúc và đúng máy.
+- **[afu_flash.bat](tools/afu_flash.bat)** nhận ảnh theo SHA-256, không theo tên. Chỉ điền `WANT` và `ORIG` khi dump mới đạt đủ: hai lần đọc khớp ngoài NVRAM, FV chính đúng `FV_SHA256`, `AMD_PBS_SETUP[0x38]` khác 0 ở mục cuối chuỗi NVAR, ảnh mod chỉ khác dump trong khối LZMA. Chỉ dùng `/p`, có vẻ đủ cho FV chính **[I]**; bỏ `/b /k /l /x /n`. Sau khi ghi, script đọc lại chip và báo `WRITTEN`, `NOT WRITTEN` hoặc `UNKNOWN`. Trước khi flash, USB phải có loader từ bản `6718d456…` (mục 4.9).
 - **PSB (Platform Secure Boot): bằng chứng trái chiều, trạng thái fuse trên CPU [U].**
   - Nghiêng về có dùng: BIOS directory có khóa công khai RTM type 05h (0x524400, 0x9B3400), và khóa này ghi mục đích sử dụng `8h (platform secure boot)` **[V]**.
   - Nghiêng về không dùng: không có mục chữ ký RTM type 07h **[V]**.
@@ -309,6 +319,67 @@ Form Setup có đủ Main, Advanced, Chipset, Security, Boot, Save & Exit, cùng
 - `_Q0A` đổi nguồn AC, `_Q0B` pin, `_Q0C`/`_Q0D` nắp máy.
 - **Xung đột tên trường [V]**. `EC0._Q0A` ghi `SHIP = Zero` khi có AC. `SHIP` ở offset `0x07` cũng là nơi EC khởi tạo tháng build. Giá trị đọc lúc chạy có thể khác tháng. Đừng suy chức năng EC chỉ từ tên trong DSDT.
 - `BAT0._BIF` trả chuỗi giả: "Li-ion Real Battery", serial "123456789", "Amd Battery".
+- DSDT và các SSDT giống nhau ở ba ROM **[V]**. Khi boot, firmware đổi một số tên, ví dụ `M042` thành `Z009`. SSDT tách từ ROM gọi `EC0.M042` không có trong DSDT, nhưng đó không phải lỗi. **Không nạp DSDT tách từ ROM vào Windows**: địa chỉ GNVS trong đó là giá trị mẫu. Chỉ vá bảng đang chạy.
+
+### 4.9 Lỗi ACPI đã biết và bản vá
+
+Byte vá nằm ở [patch_acpi.py](tools/patch_acpi.py), nguồn duy nhất cho cả loader USB và bộ dựng ROM. Offset tính trong từng bảng của ROM. Nhóm `ac` đã chạy đúng trên một máy 32G thật, nạp bằng loader USB (người dùng xác nhận 23/12/2026). Nhóm `touch`: cùng máy đó, bật lại Goodix, 10 lần khởi động không bị 0x133, cảm ứng chạy. Nhóm `button`: cùng máy đó, sleepstudy ngày 24/12/2026 ghi phiên ngủ kết thúc bằng "Power Button" sau một lần bấm; chưa thử lặp lại nhiều lần.
+
+| Nhóm | Lỗi | Bản vá |
+|---|---|---|
+| `ac` | `\_SB.ACAD._PSR` rỗng nhưng thiết bị vẫn bật; `EC0.ADP1` có `_PSR` đúng thì `_STA` trả 0 **[V]**. Windows mất % pin khi cắm sạc, phải disable Microsoft AC Adapter | DSDT `0x7DFF`: `0F`→`00`. `0x82C6`: `_STA`→`XSTA`. Bốn `Notify` tại `0x7FF5`, `0x800A`, `0x84EE`, `0x8537`: `ACAD`→`ADP1`. Giữ tên `ACAD` vì `_WAK` ghi `ACAD.ACDC` |
+| `touch` | `I2CA.TCS1.INTI` ghi `0x10041A00` vào thanh ghi GPIO `0x20`, tự bật hai bit ngắt `0x1800` của driver GPIO **[V]** | DSDT `[0x75F9, 0x76FF)`: `INTI`/`INTO` giữ nguyên hai bit đó. Lấy chỗ từ `ASEL`, method không có nơi gọi |
+| `button` | `GPIO._EVT(0)` chỉ báo `PWRB` khi EC RAM `0xCC` bit 0 bằng 1, nhưng không thấy mã EC nào tham chiếu `0x04CC` **[V]** | SSDT `CPMGPIO0` `0x86D`: `7B`→`7D`. Chỉ vá khi FADT flags có cả bit 4 và bit 21, để tránh bấm đúp ở chế độ S3 |
+
+**Màn hình xanh 0x133 lúc khởi động [V, dump trên một máy].** Ba minidump cùng tham số 1 = 1, chết khoảng 124 giây sau khi bật. Stack đi qua `GpioHubEnableInterrupt` rồi kẹt trong `GpiopServiceInterrupt` (`msgpioclx.sys`) và `amdgpio2.sys`. Disable thiết bị `GDIX1002` thì hết lỗi.
+
+- `GoodixTouchDriver.sys` gọi `INTO`, `INTI` khi reset chip, trước lúc Windows đăng ký ngắt **[V]**. `amdgpio2.sys` bản 2019 bỏ qua chân không có trong danh sách đã bật **[V]**, nên ngắt không ai xóa và bắn mãi **[I]**. Bản driver đang chạy trên máy (03/2026) chưa được đọc.
+
+**Sleep.** `AMD_PBS_SETUP[0x38] = 0` chọn S3, nhưng không bảng nào có `_S3` **[V]**. Phải bật Modern Standby trong Setup. Khi đã bật, máy ngủ nhưng quạt vẫn quay: sleepstudy cho thấy mỗi lần nghỉ sâu không quá 16 ms, APU ăn khoảng 2,9 W **[V, dump]**. EC chỉ tắt quạt khi `0x00B0` ≠ 1 (mục 5.5). Thứ đánh thức CPU: **[U]**.
+
+- Lần đo thứ hai (23/12/2026, 917 s, dùng pin, danh sách tiến trình lúc thu thập không có AYASpace): nghỉ sâu 77 %, mỗi lần vẫn chỉ khoảng 4–8 ms, APU 1,9 W. "System Interrupts" là một trong hai mục tốn CPU nhất. `HwDripsResidencyInUs` = 2^64−1, tức Windows không có số đo ngủ sâu của phần cứng **[V, dump]**.
+- `ACPI\AMDI0009` (PEP) đang chạy driver chung `machine.inf`, và máy không cài gói `amdmicropep.inf` của AMD **[V, dump]**. Người dùng đã cài MicroPEP (gói chipset 8.11.26.148) nhưng quạt vẫn quay.
+- **Sau khi cài MicroPEP (24/12/2026) [V, dump].** `AMDI0009` chạy `oem90.inf`. `HwDripsResidencyInUs` giờ là số hợp lệ và bằng 0, `DripsTransitions` = 0. Phiên ngủ 619 s nêu hai thiết bị bận 97 %: `XHC0`, do `Xbox 360 Controller for Windows` ở `PRT3` (tay cầm gắn sẵn), và `AZAL` (âm thanh Realtek). Cả hai đều có trong danh sách ràng buộc của `PEP`.
+- File ghi ngắt lúc ngủ: một ngắt KMDF bắn đều khoảng 170 lần/giây, theo nhịp 4 ms **[V, dump]**. Có vẻ là tay cầm USB gửi báo cáo liên tục **[I]**. Phép thử tiếp theo: tắt cả tay cầm và Realtek Audio trong Device Manager rồi cho ngủ. SoC cần cả hai cùng nghỉ, nên tắt một thứ chưa đủ để kết luận **[I]**.
+- **Đã tắt cả hai (24/12/2026) [V, dump].** Ngắt 170 lần/giây biến mất, nên tay cầm là nguồn của nó. Quạt vẫn quay, `HwDripsResidencyInUs` vẫn 0. Chưa kết luận được: trong lúc ngủ ổ NVMe có khoảng 20–1600 ngắt/giây, và `TiWorker.exe` (Windows Update) đã dùng 340 giây CPU, có vẻ là nguồn của việc đọc/ghi **[I]**.
+- Sleepstudy của máy này chỉ có chi tiết thiết bị chặn ở các phiên dài hơn 10 phút (có ở 619, 758, 917 s; không có ở 580 s trở xuống) **[V, dump]**. Mỗi lần đo phải ngủ ít nhất 15 phút.
+- **`AZAL` là thứ chặn chính còn lại [V, dump].** Khi tay cầm bị tắt, năm phiên ngủ 1635–7687 s ngày 24/12/2026 cho `XHC0` 0 %, `AZAL` 97–99 %, `HwDripsResidencyInUs` = 0, khoảng 2,5 W khi dùng pin. Tắt `Realtek(R) Audio` không làm `AZAL` nghỉ. Các đợt ngắt USB cách nhau 3,5 giây không giữ `XHC0` bận.
+- **Lần đầu có ngủ sâu thật [V, dump].** Sau khi tắt bộ điều khiển `AZAL` và `XHC0` bằng `pnputil`, hai phiên 87 s và 1428 s có `HwDripsResidencyInUs` = 1,1 s và 33,6 s. Quạt vẫn quay, nhưng ngủ sâu chỉ chiếm 2,35 %, chia thành 352 lần, và máy ăn 7,7 W, nên chưa kết luận được về EC. Nhật ký cho thấy Windows quét lại USB trong phiên thứ hai; lý do **[U]**.
+- Bật lại `AZAL` xong, codec Realtek hiện ra với `SUBSYS_10EC0269` thay vì `02F3F300` và nhận driver chung `hdaudio.inf` của Microsoft **[V, dump]**. Có vẻ codec mất cấu hình BIOS đã nạp, khởi động lại sẽ có lại **[I]**. Không đổi tay sang driver chung được: Windows cài lại Realtek ngay (người dùng báo).
+- **Không chỉnh được thời gian nghỉ của Realtek qua registry [V, ảnh chụp máy thật].** Ghi `ConservationIdleTime`, `PerformanceIdleTime` = `0A000000` thành công, nhưng sau `pnputil /restart-device` cả hai về `00000000`. Phiên ngủ 300 s sau đó vẫn ngủ sâu 0. Driver hay dịch vụ Realtek ghi đè: **[U]**. Theo Microsoft, thiếu hai giá trị này hoặc bằng 0 là không tự nghỉ.
+- **`AZAL` đúng là một thứ chặn, nhưng không phải duy nhất [V, ảnh chụp máy thật].** Tắt bộ điều khiển `AZAL`, tay cầm vẫn tắt: ngủ 207 s, CPU nghỉ 28 s chia 45 lần, ngủ sâu 4,4 s, 7,6 W, quạt vẫn quay. Ba phiên có ngủ sâu cho cùng một tỉ lệ, khoảng 0,1 giây ngủ sâu mỗi lần CPU nghỉ (33,6/352, 3,7/40, 4,4/45), nên có vẻ thứ gì đó đánh thức chip gần như ngay lập tức **[I]**. Nguồn đánh thức: **[U]**. Vì ngủ sâu quá ngắn, vẫn chưa biết EC có tắt quạt ở S0i3 không.
+- **Hướng thay thế: Hibernate.** Firmware có `_S4` **[V]**, `powercfg /a` chỉ báo chưa bật **[V, dump]**. Mở máy từ Hibernate qua loader USB: chưa thử. Giữ Fast Startup tắt, vì nó khôi phục phiên kernel cũ và có thể bỏ qua bảng ACPI vừa vá **[I]**.
+- **Realtek không được phép tự nghỉ [V, dump].** Phiên 1169 s chiều 24/12/2026: `AZAL` 98 %, ngủ sâu 0. Hai thời gian trong `PowerSettings` của Realtek (`6.0.9568.1`) bằng 0, `HDAudBus` có ngắt đều mỗi 0,5 giây. Driver chung của Microsoft đặt 30 giây khi dùng pin. Một phiên 207 s trong cùng lần boot với driver đó có 3,7 s ngủ sâu dù không tắt bộ điều khiển nào, nên nguyên nhân có vẻ là thời gian bằng 0 **[I]**.
+- **EC không được ACPI báo khi ngủ [V].** `UPEP` gọi `EC0.UPHK`, nhưng không bảng nào định nghĩa method này. EC rời `0x00B0 = 1` tại `0xC99A` khi thanh ghi `0x1604` bit 1 bằng 0 (và xét thêm `0x1609` bit 6), có vẻ là `SLP_S3#` và `SLP_S5#` **[I]**. Chân này có xuống thấp khi vào S0i3 trên board này không: **[U]**.
+- **Windows không đóng băng ứng dụng khi ngủ vì `dam` bị tắt.** `drivers.csv` của cả bốn báo cáo ngày 24/12/2026 ghi `dam` (Desktop Activity Moderator) là `Disabled`, `Stopped` **[V, dump]**. Mặc định của Windows 11 là System. Theo Microsoft, đây là thành phần tạm dừng mọi ứng dụng desktop trong Modern Standby. Vì vậy game vẫn chạy khi ngủ **[I]**. Ai tắt nó: **[U]**; `NetBT`, `tcpipreg`, `UCPD` cũng bị tắt, nên có thể do công cụ tinh chỉnh Windows, hoặc do Windows được cài khi BIOS còn chọn S3 **[I]**. Cách sửa: [freeze_apps.bat](tools/freeze_apps.bat).
+- **Bật lại `dam` thì ứng dụng bị đóng băng thật [V, ảnh chụp máy thật, 25/12/2026].** FurMark đang chạy, dùng pin: ngủ 161 s, đóng băng 156 s, quạt êm đi. Nhạc trong trình duyệt cũng dừng khi ngủ (người dùng báo). Người dùng được hướng dẫn thử ở mức `C`. Khi cắm sạc cũng `PROGRAMS FREEZE`, quạt êm (người dùng báo). Ngủ 3 phút với EC bản 6 sau khi bật `dam`: quạt tắt, nhiệt độ không vọt lên (người dùng báo).
+- **Không tin số W của giấc ngủ ngắn.** Ở các lần đo đã xem, pin chỉ báo theo bước khoảng 439 mWh (1 % của 43924). Một bước trong 161 s cho đúng 9,8 W, trong 207 s cho đúng 7,6 W. Muốn đo công suất phải ngủ ít nhất 20 phút **[V, tính lại từ báo cáo]**.
+- Mọi lần đo ngủ ở trên đều làm khi `dam` tắt, nên nó có thể góp phần vào các lần đánh thức chưa rõ nguồn **[I]**. Đo lại sau khi bật `dam`, trước khi xét tiếp `AZAL`.
+- **Thử ngủ khi có tải nặng thì boot mức `C`**, không dùng `E`: không có `UPHK` nên EC giữ đường cong quạt gốc.
+- Bảng `CPMMSLPI` được nạp, `MSLPIDIS` không được nạp **[V, dump]**.
+
+**Loader USB** [acpifix](tools/acpifix/acpifix.c): vá bảng đang chạy trong RAM rồi mở hệ điều hành trên ổ khác USB. Không ghi file, biến UEFI hay SPI. Chỉ mục `F` ghi thanh ghi EC. Nhóm nào không khớp thì bỏ qua nhóm đó, vẫn mở hệ điều hành. Đã chạy đúng trong QEMU với bảng của ROM **[V]**.
+
+- `tools/acpifix/build.sh` tạo `out/EFI`. Chép thư mục này vào gốc USB FAT32, bảng phân vùng MBR.
+- Menu khi boot: `0` không vá, `A` (`ac`), `B` (thêm `touch`), `C` (thêm `button`). Không bấm gì thì sau 10 giây chạy `B`.
+- **Chọn hệ điều hành:** loader tìm `bootmgfw.efi` và các bộ khởi động Linux quen thuộc (danh sách `LOADERS`) trong mọi thư mục `\EFI`. Có một hệ thì mở ngay, có nhiều thì hỏi, mặc định Windows sau 10 giây. `\EFI\BOOT\BOOTX64.EFI` chỉ dùng khi không thấy gì khác, vì `shim` ở đó có thể khởi động lại máy và làm mất bản vá **[I]**. Đã thử 8 trường hợp trong QEMU với file khởi động giả **[V]**. Chưa thử Linux thật.
+- **Linux và `UPHK`:** theo `drivers/acpi/x86/s2idle.c`, Linux gọi `_DSM` với revision 0. DSDT trả mặt nạ `03h` cho UUID của AMD, nên chỉ UUID của Microsoft được dùng: ngủ là 3, 7, 5; thức là 6, 8, 4 **[V, đọc mã]**. `acpiexec` cho kết quả đúng ở cả hai bản bảng **[V]**. Linux chỉ gọi một lần cho cả giấc ngủ, nên mức `D` không kiểm tra lại nhiệt độ: chỉ dùng `D` với Windows, dùng `E` cho mọi hệ.
+- Mức `D` = `C` cộng bảng `UPHK` bản `DIRECT` ([uphk.asl](tools/acpifix/uphk.asl)): với EC gốc, Windows tự đặt quạt về 0 khi nhận thông báo 5 và trả về tự động khi nhận 6, 8 hoặc 4. Chỉ tắt khi nhiệt độ từ 1 đến 49. Chưa chạy trên máy thật.
+- Mức `E` = `C` cộng bảng `UPHK` bản thường: chỉ ghi cờ EC RAM `0xB0` và số đếm cho EC đã sửa (mục 5.10). Sau khi nạp EC đã sửa phải dùng `E`: mức `D` ghi cờ `0x91C8`, làm EC bỏ qua hàm quạt.
+- Menu đọc lại EC RAM `0xB0–0xB8` bằng lệnh `80h`. Lúc khởi động, thấy `0x91C8` = A5h thì trả quạt về tự động. Nếu máy treo khi ngủ ở mức `D`, phải boot lại bằng USB để có bước này.
+- Mục `1` nạp EC đã sửa, mục `2` nạp EC gốc. Loader kiểm CRC32 của file, phiên bản EC, sạc, pin từ 50 %, quạt ở chế độ tự động, rồi bắt gõ `FLASH`. Không chặn theo nhiệt độ (người dùng yêu cầu). Shell và `ifu` của hãng trong `\ecflash` đọc EC trước, so với hai ảnh được phép (`EXPECT1.bin`, `EXPECT2.bin`), không khớp ảnh nào là dừng. Đã thử cả chuỗi trong QEMU với `ifu` giả **[V]**. Mục `1` đã nạp thành công trên máy thật, máy bật lại được (người dùng báo, 24/12/2026).
+- Shell của hãng báo `mm: Invalid data width` với `mm 66 DD -w 1 -io` **[V, QEMU]**, kể cả khi ghi vào RAM thường. EC tự đặt `0x009F = 4Fh` khi khởi động nên không ảnh hưởng.
+- Mục `F`: đặt PWM quạt về 0 trong 10 giây rồi trả về tự động, để biết quạt có dừng hẳn không. Chỉ ghi khi đọc được cờ `0x91C8` = 0 và PWM = `4Dh` hoặc `80h`, nhiệt độ từ 1 đến 50. Dừng sớm từ 60 độ. Đã chạy trên máy thật (24/12/2026): `RESULT: DONE`, quạt dừng hẳn (người dùng nghe).
+- Phải tắt Secure Boot. Boot qua USB làm đổi số đo TPM, nên BitLocker có thể đòi recovery key **[I]**. Lưu khóa trước.
+
+**ROM mod:** `tools/build_bios_acpi.py` nhận dump hoặc ROM 32G, chỉ ghi vào `as01-dump-*/`. Mặc định vá cả bốn nhóm: `ac`, `touch`, `button` và `signal`. Có đủ bốn nhóm thì không cần USB nữa, trừ khi muốn nạp EC. **Không flash:** ảnh phá chữ ký capsule, FV chính không có bản dự phòng, chưa có đường cứu.
+
+- `signal` chỉ dành cho ROM (`ROM_GROUPS` trong `patch_acpi.py`), không đưa vào `GROUPS` vì loader đếm menu theo `GROUPS`. DSDT `[0x8244, 0x827D)`, 57 byte: `EC0.SECC`, `ECMD`, `ECWT` không có nơi gọi trong ROM lẫn trong bảng đang chạy **[V, dump]**, thay bằng `Field` cho EC RAM `0xB0` và method `UPHK`: 5, 7 đặt cờ `5Ah`; 4, 8 xóa; 0, 3, 6 giữ nguyên. Không có số đếm `Last standby`.
+- Ảnh dựng từ dump ngày 23/12/2026: `as01-dump-acpi/bios-4fix-DO-NOT-FLASH.rom`, SHA-256 `e5dada4d8f05b9bc27a24a00fd4406a4c65a821f3e100213183db7e190a3afc4`, đầu vào `87da53681c598dc820c54d864da1772569eb46cd38b60c924ab1bc8f3b2f1d7d`. Mọi byte ngoài `[0x10D25F0, 0x12523E4)` giữ nguyên, thông báo UEFIExtract giống ảnh vào, dịch ngược hai bảng chỉ khác đúng chỗ vá, DSDT đã vá chạy đúng trong `acpiexec` **[V]**.
+- **Không dùng ảnh này để flash thật.** Dump đó có `AMD_PBS_SETUP[0x38]` = 0, tức chụp trước khi bật Modern Standby **[V, dump]**. Nạp cả ảnh sẽ mất cài đặt ngủ và đưa fTPM về trạng thái cũ. Phải dump mới rồi dựng lại, và chỉ nên ghi các khối `[0x10D0000, 0x1260000)`.
+- `button` trong ROM không xét FADT như loader. Nếu Setup về mặc định (S3), phải bật lại Modern Standby.
+- Loader từ bản `6718d456…` không thêm `UPHK` khi DSDT đã có sẵn **[V, QEMU]**. Loader cũ hơn **không được dùng mức `D`, `E`** trên BIOS đã vá: khai báo trùng method.
+- **BIOS có tự kiểm vùng này không?** Không thấy SHA-1/256/384/512 của FV chính, file nén hay các dải lân cận trong ROM và 1853 phần đã giải nén **[V]**. Mục BIOS type `62h` trỏ tới `0x1A02000` và `0x1D02000`, không gồm FV chính **[V]**. Dump có chữ ký capsule không hợp lệ mà máy vẫn khởi động (mục 4.3). Vì vậy ảnh có vẻ khởi động được **[I]**. Các module TCG ở PEI có nhắc kích thước FV chính, nên số đo TPM sẽ đổi và BitLocker có thể đòi khóa **[I]**.
 
 ---
 
@@ -407,12 +478,12 @@ Luồng `0x0FA2 → 0xA28A → 0xA2B4 (LJMP) → 0xA5D4`. Thứ tự ưu tiên g
 | 51–69 °C | `(9·T + 0x8B) & 0xFF`, tức 86 đến 248 |
 | T ≥ 70 °C | 0xFF |
 
-- **An toàn nhiệt.** Nhánh A5h bỏ qua cả xử lý nhiệt cao và trạng thái máy. Ánh xạ cờ `0x91C8` sang host `0xD1C8` **[I]**. Địa chỉ host của PWM **[U]**. Không ghi thử `0x1804` qua host hoặc bật chế độ tay khi chưa xác minh đường điều khiển và cách tự trả về tự động nếu phần mềm treo.
+- **An toàn nhiệt.** Nhánh A5h bỏ qua cả xử lý nhiệt cao và trạng thái máy. Ánh xạ cờ `0x91C8` sang host `0xD1C8` **[I]**. HandheldCompanion khai báo Slide dùng đúng `0xD1C8 = A5h` và PWM tại `0x1804` ([CEii](https://github.com/Valkirie/HandheldCompanion/blob/main/HandheldCompanion/Devices/AYANEO/AYANEODeviceCEii.cs)), nên `0x1804` có vẻ là quạt chính **[I]**. Không ghi thử `0x1804` qua host hoặc bật chế độ tay khi chưa xác minh đường điều khiển và cách tự trả về tự động nếu phần mềm treo.
 - **Không có đường tự trả về.** `0xA5D4` là nơi duy nhất nạp địa chỉ `0x91C8`. Không thấy mã nào xóa cờ khi host treo, chỉ reset EC mới xóa **[V, trong mã đã duyệt]**. Khi cờ còn A5h, PWM giữ nguyên giá trị cuối dù nhiệt độ tăng.
 - **Đọc cảm biến.** Tại `0xA683` EC xóa `0x9300`, gọi `0x1769` rồi chép byte này vào `0x046B` mà không kiểm tra trạng thái ngay tại nơi gọi. Nếu giao dịch lỗi và bộ đệm vẫn là 0 thì T = 0 và PWM = 77, tức **quạt chạy chậm khi mất cảm biến** **[I]**. Kiểm tra cả T = 0, 50, 51, 69, 70, 255 và hai giá trị cờ khi mô phỏng.
 - Địa chỉ `0x1804` còn xuất hiện ở 5 chỗ ngoài mã đã duyệt (file offset 0xA476, 0xA579, 0xCAD0, 0xCB6B, 0xCB8B). Không tìm thấy lệnh hay con trỏ nào dẫn tới chúng; chưa chứng minh là mã chết.
 - 0xA57E (PWM 0x1803) và 0xA62D (PWM 0x1807) chạy theo ECRAM 0x70; chúng điều khiển linh kiện gì: **[U]**.
-- `0xA28A` đọc `0x181F/0x181E`, gọi `0xA47D` rồi ghi kết quả byte cao trước tại `0x0476/0x0477`.
+- `0xA28A` đọc `0x181F/0x181E`, gọi `0xA47D` rồi ghi kết quả byte cao trước tại `0x0476/0x0477`. Bảng GPIO đặt GPD6 và GPD7 (`0x162E`, `0x162F`) là input **[V]**, nên có vẻ EC không đếm được tốc độ quạt và RPM luôn bằng 0 **[I]**.
 
 ### 5.6 Sạc và bypass
 
@@ -485,6 +556,57 @@ Ba đường dưới đây chạy trong firmware gốc, không qua `ifu`. Đã �
 - Hai file được ghi cách nhau 16 giây, gồm cả lúc chờ bấm phím. Một lần đọc tốn không quá 16 giây.
 
 **Cách dùng.** Dump EC máy khác mà ra đúng hash trên thì không cần phân tích lại. Dùng **file hãng** làm gốc để patch và để nạp lại, giữ `7Fh` ở `0x4D`; EC sẽ tự đổi. Sau khi nạp bản mod và khởi động, dump lại chỉ nên lệch với file đã nạp ở `0x4D`, và ở `0x1B000–0x1FFFF` nếu có crash dump.
+
+### 5.10 Bản vá EC tắt quạt khi ngủ (đã nạp trên một máy thật)
+
+Ảnh dựng từ file hãng bằng `build_ec_sleepfan.py`. EC không phụ thuộc bản RAM.
+
+| Bản | Nội dung | SHA-256 | Trạng thái |
+|---|---|---|---|
+| 1 | tắt quạt ngay khi ngủ, nếu dưới 60 độ | `ffe32b804152411f815d9aeef253a59a29df40d4d0438281ec47353caffac19b` | đã nạp trên máy thật 24/12/2026, quạt tắt khi ngủ ở mức `E` (người dùng xác nhận) |
+| 2 | ngủ thì chờ nguội rồi mới tắt quạt, cộng sửa lỗi quạt khi pin yếu | `ddca25105256a79e8b4bcbc2e7ded0032150ab845145a3b51be35c9c339393f0` (tổng 16 bit `0xF205`) | đã nạp trên máy thật 24/12/2026, máy bật lại và vào Windows bình thường (người dùng báo). Quạt chờ nguội khi ngủ và lỗi pin yếu: chưa thử |
+| 3 | tắt quạt ngay khi ngủ nếu dưới 60 độ, không chờ nguội, giữ sửa lỗi pin yếu | `38e7d9ebbec1cf63682cde45a015749d0eb671d867ca6e346cd8155cdf76d200` (tổng 16 bit `0xF9FB`) | đã nạp trên máy thật 25/12/2026, máy bật lại bình thường (người dùng báo). Quạt **không** tắt khi ngủ, cả khi máy mát (người dùng báo) |
+| 4 | như bản 1 nhưng bỏ hẳn kiểm tra nhiệt độ, EC tự xóa cờ khi máy tắt hoặc khởi động lại, giữ sửa lỗi pin yếu | `becca3d34aeb6bc4ddd629778491495fc8612a15bf9051d6019f83dfe3396810` (tổng 16 bit `0x015E`) | dựng theo yêu cầu người dùng 25/12/2026. Chưa nạp, thay bằng bản 5 |
+| 5 | như bản 4, nhưng kiểm tra cờ ngủ **trước** hàm quạt gốc, nên cờ chỉnh tay `0x91C8` không chặn được. Trả lại tốc độ quạt khi thức | `4602c84cc67f1f9ae9f457a03c7c9916d4cdc4be7da74375bc5107a47e9230fa` (tổng 16 bit `0xEFB7`) | đã nạp trên máy thật 25/12/2026. Quạt tắt khi ngủ (người dùng báo). **Ngủ khi FurMark còn chạy: 112 độ lúc thức, sau 173 giây.** Không coi là bản cuối, thay bằng bản 6 |
+| 6 | như bản 5, thêm mức cắt khẩn cấp: đang ngủ mà chip từ 90 độ thì quạt chạy hết cỡ tới khi xuống dưới 75 | `de17526efafd9d4ab6113d0cc7e30bfb44a68fba472ba9f181c643de1b1add5e` (tổng 16 bit `0xDFCA`) | **bản đang dùng.** Đã nạp trên máy thật 25/12/2026, máy bật lại bình thường. Ngủ 3 phút: quạt tắt, nhiệt độ không vọt lên (người dùng báo, chưa có số `Last standby`) |
+
+| Offset | Cũ | Mới | Lý do |
+|---|---|---|---|
+| `0xA2B4` | `02 A5 D4` | `02 FC EE` | bản 5 và 6: tác vụ quạt nhảy vào đoạn mã mới trước, rồi mới tới hàm quạt gốc. Bản 1 đến 4 vá `0xA5DC` (`12 A6 B4` thành `12 FC EE`), nằm sau phép kiểm `0x91C8` |
+| `[0xFCEE, 0xFD4D)` | FFh | 95 byte | bản 6: 87 byte xử lý quạt khi ngủ, 8 byte tại `0xFD45` xóa cờ. Bản 5 dùng 57 byte (`HELPER_V5`) và `0xFD27` |
+| `0xC464` | `12 FB 7C` | `12 FD 45` | bản 6 (bản 5: `12 FD 27`): xóa cờ rồi mới gọi `0xFB7C` như cũ |
+| `0xA019` | `40 02` | `00 00` | bản 2 đến 6: không đổi cấu hình PWM khi pin yếu |
+
+**Lỗi quạt khi pin từ 15 % trở xuống.** Nguồn: [ayaneo-slide-fan-fix](https://github.com/cpmetz/ayaneo-slide-fan-fix), dùng cùng file EC. Đã tự đối chiếu với mã:
+
+- `0x9FFC` gọi `0x9FC2` khi `0x1609` bit 4 = 0 (có vẻ là không cắm sạc **[I]**), `0x00B0` = 1, ACPI mode bật và XDATA `0x050F` ≤ 15. `0xA05B` ghi `0x180B = 0Eh`, `0x180C = 0`, trong khi bảng khởi tạo đặt `0Fh` và `02h`. Không thấy mã nào ghi lại **[V]**.
+- Có vẻ đoạn này cho đèn pin yếu ở chân A1 nháy bằng PWM1 (`0x1853–0x1855`), nhưng `0x180B/0x180C` dùng chung với PWM quạt **[I]**. Repo trên báo quạt tắt, hoặc nhảy giữa 0 và 100 %, tới khi reset EC. Chưa tái hiện trên máy của người dùng.
+- Bản 2 đến 6 bỏ nhánh này, nên chân A1 xử lý như khi pin trên 15 %. LED ở mục 5.7 không đổi. Chỉ áp dụng hai byte này lên file hãng thì ra đúng hash repo công bố **[V]**.
+- Repo cho biết giữ nút nguồn 20 giây khi máy đã tắt sẽ reset EC. Chưa tự xác minh.
+
+- Cờ là EC RAM `0xB0` = `5Ah`, do `UPHK` đặt khi nhận thông báo 7 (vào standby, sau 3 là tắt màn hình) hoặc 5 (vào low power), xóa khi nhận 4 hoặc 8. Thông báo 6 giữ nguyên cờ. Ngày 25/12/2026, loader chỉ đặt cờ ở 5 làm quạt không tắt trên máy thật với EC bản 3 và tay cầm bật (người dùng báo). Có vẻ Windows không gửi 5 khi có thiết bị bận **[I]**, chưa có số đếm để xác nhận. Không thấy `MOV DPTR` nào tới `0x04B0–0x04B8`, DSDT không khai báo các ô này **[V]**. Phần mềm khác có dùng không: **[U]**.
+- **Quy tắc bản 5**: cờ bằng `5Ah` thì mỗi lần chạy tác vụ quạt đều đặt `0x1804` = 0, **không xét nhiệt độ hay cờ chỉnh tay `0x91C8`**. Tốc độ cũ lưu ở XDATA `0x04B9` và được ghi lại một lần khi thức, vì hàm gốc không đụng tới PWM ở chế độ chỉnh tay. Nếu ứng dụng còn chạy nặng khi ngủ, chỉ còn cơ chế tự bảo vệ của APU.
+- **Quy tắc bản 6** (người dùng đồng ý 25/12/2026): như bản 5, nhưng `0x046B` từ 90 thì đặt `0x1804` = `FFh`, và giữ tới khi dưới 75. Ghi thẳng vào `0x1804`, không gọi hàm gốc, vì hàm gốc thoát ngay khi `0x91C8` = A5h. Trạng thái "đang cắt khẩn cấp" là `0x1804` ≠ 0 và `0x04B9` ≠ 0, không cần ô mới. Lúc bắt đầu ngủ mà chip 75–89 độ thì quạt vẫn tắt ngay: người dùng không muốn chờ nguội, **không tự thêm mức chặn thấp hơn**. Mức 90 và 75 (`HOT`, `COOL`) tự chọn. Cảm biến lỗi trả về 0 thì không có bảo vệ. Tác vụ nhiệt độ chạy dày hơn tác vụ quạt; tác vụ quạt có vẻ khoảng 1 giây một lần **[I]**. Nhánh khẩn cấp mới chỉ kiểm bằng mô phỏng, chưa biết đã từng chạy trên máy thật chưa.
+- **EC tự xóa cờ** khi `0x00B0` khác 1, và trong `0xC462`. Hàm này cũng xóa chế độ ACPI (`0x00D0` bit 7), chạy từ `0x0DB1` khi `0x00F5` đi qua 1 → 2 → 3 tại `0x0595–0x05B2` **[V]**, có vẻ là xung reset của host **[I]**. Mục đích: Windows treo khi ngủ thì phiên sau quạt không bị tắt.
+- **Phân công (người dùng yêu cầu 25/12/2026):** mọi lỗi quạt sửa trong EC, không vá bằng loader. Loader chỉ báo EC là OS đang ngủ, vì bảng ACPI gốc không báo.
+- **Số đo với bản 5 (25/12/2026) [V, người dùng đọc từ màn hình]:** screen off 5, standby 4, low power 5, wake 4, at wake 112, flag at wake 90, highest 112, asleep 173 s. Đường báo ngủ và EC chạy đúng; quạt tắt trong khi GPU vẫn chạy. `highest` chỉ lấy mẫu khi có thông báo, nên đỉnh thật có thể cao hơn. Nguyên nhân ứng dụng còn chạy: `dam` bị tắt (mục 4.9).
+- Quy tắc bản 3: tắt khi `0x046B` từ 1 đến 59 và `0x0470` dưới 60, còn lại chạy đường cong gốc.
+- **Vì sao bản 3 không tắt quạt: [U].** `Last standby` trên máy thật (EC bản 3, loader đặt cờ ở 7 hoặc 5): flag 0, screen off 10, standby 11, low power 9, wake 11, at wake 40 / 0, highest 56 **[V, người dùng đọc từ màn hình]**. Vậy tín hiệu có tới và nhiệt độ đo được dưới 60. Theo mã, còn ba khả năng: cờ `0x91C8` = A5h do phần mềm như AYASpace đặt; `0x046B` = 0 giữa giấc ngủ; hoặc thông báo 8 xóa cờ sớm. Bản 5 xử lý hai khả năng đầu.
+- `Last standby` của loader mới hiện thêm `flag at wake` (90 là đúng, 0 là EC đã xóa cờ giữa chừng) và `asleep` (số giây từ thông báo 7 cuối tới 8, tối đa 255). Nếu `asleep` ngắn hơn nhiều so với thực tế thì 8 đã tới sớm. Dòng "The fan was in manual mode" ở menu nghĩa là `0x91C8` đang là A5h.
+- `_DSM` với UUID của Microsoft trả mặt nạ `F9 01`, tức có cả thông báo 4 **[V]**. Chưa biết Windows có gọi 4 trên máy thật không, nên chưa dùng riêng 4 để xóa cờ.
+- `0xA683` đọc SMBus `0x98`, lệnh `01h` **[V]**, khớp cảm biến SB-TSI trong APU AMD, tức nhiệt lõi chip **[I]**. Vì vậy mức 60 có thể quá thấp, và cảm biến có thể không trả lời khi chip ngủ sâu **[I]**.
+- Bộ nạp mục `1` nhận EC bản 5 và EC gốc; mục `2` nhận bản 6 và bản 5.
+- **Quy tắc nhiệt độ bản 2**, xét `0x046B` khi cờ bằng `5Ah`: dưới 45 thì tắt quạt; từ 60 thì chạy đường cong gốc; từ 45 đến 59 thì giữ trạng thái trước. Vì vậy máy nóng lúc bắt đầu ngủ vẫn quay quạt tới khi nguội. Cảm biến trả 0, hoặc `0x0470` từ 60, thì quạt chạy. Mức 45 và 60 tự chọn, không phải số của hãng.
+- Loader không ghi `0x04B9`. Không thấy mã EC gốc hay DSDT nào dùng ô này.
+- PWM `0x1803` và `0x1807` không đổi. Cờ tắt thì ba hàm quạt cho kết quả giống bản hãng ở mọi mức nhiệt đã mô phỏng **[V, mô phỏng 8051]**.
+- Bản 1: khi đang ngủ mà cảm biến lỗi và trả về 0, quạt vẫn tắt. Bản 2 và 3 cho quạt chạy, bản 5 không xét cảm biến, bản 6 để quạt tắt.
+- `0xA6B4` giữ nguyên bản hãng, vì ba hàm PWM và `0xA51B` trong đoạn chưa duyệt tới đều gọi nó **[V]**.
+- Bảng GPIO tại `0x2B27` đặt chân A2 và A5 ở chế độ chức năng, A1 là output **[V]**. Vì vậy `0x1804` và `0x1807` có vẻ đều ra chân thật, `0x1803` thì không **[I]**.
+- **Windows có gọi `UPHK` [V, ảnh chụp máy thật].** Sau một lần thử mức `D`: tắt màn hình 1, standby 2, low power 6, wake 2, cờ về 0. Lúc thức: `0x6B` = 34, `0x70` = 0, RPM = 0.
+- **PWM `0x1804` = 0 làm quạt dừng hẳn [V, người dùng xác nhận trên máy thật, 24/12/2026].** Mục `F` đọc lại được `0xD1C8 = A5h` và `0x1804 = 0` qua I2EC, nên ánh xạ host của hai ô này đúng.
+- **Rủi ro mất máy:** chưa biết cách cứu EC từ bên ngoài (mục 8). Ngày 24/12/2026, người dùng đã đọc cảnh báo này và yêu cầu thêm mục nạp EC vào USB. Vẫn nên thử mức `D` trước.
+- Bản 1: máy lúc thức hoạt động bình thường sau khi nạp (người dùng báo, 24/12/2026).
+- Sau khi nạp: dump lại, chỉ được lệch với file đã nạp ở `0x4D` và `0x1B000–0x1FFFF`.
 
 ---
 
@@ -586,14 +708,14 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 | Mục tiêu | Vị trí | Cách làm và rủi ro |
 |---|---|---|
 | Giới hạn sạc / bypass | XDATA 0x91D1 | Đối chiếu driver, model và phiên bản EC. Xem cả hai điều kiện ở mục 5.6 |
-| Quạt tùy chỉnh | XDATA 0x91C8, 0x1804 | Chưa xác minh đường ghi PWM từ host. Giữ tự động, xem mục 5.5 |
+| Quạt tùy chỉnh | XDATA 0x91C8, 0x1804 | Đường ghi từ host theo HandheldCompanion, chưa tự xác minh. Giữ tự động, xem mục 5.5 |
 | LED | XDATA 0x9187 và hai nhóm ghi ở mục 5.7 | Không cần flash. Chỉ ghi đúng dải ở quy tắc 9 |
 | Dung lượng VRAM | EC RAM 0x9F/0xA0 | BIOS có thể ghi APCB và reset. Danh sách IFR không bảo đảm tương thích từng bản RAM. Reset EC xóa giá trị về 0. Xem mục 4.6 |
 | Giới hạn điện, cài đặt CBS | biến `AmdSetupPHX` | Ghi biến UEFI. Backup biến trước. Sai có thể không khởi động được |
 | Đường cong quạt mặc định, dòng sạc | EC 0xA5D4, 0xABCB | Patch image EC. Hỏng thì cần cách nạp EC bên ngoài |
 | Logo | FFS 0x1000108, mục 4.3 | Giữ cấu trúc FV, FFS, section và BMP. Giải nén lại để kiểm tra |
 | Mở menu ẩn | IFR của Setup, dữ liệu AMITSE | Trong DXE FV nén và vùng ký: phá chữ ký capsule |
-| Sửa ACPI/DSDT | file `C118F50D` | Như trên. Nên thử trước bằng cách override DSDT/SSDT từ hệ điều hành |
+| Sửa ACPI/DSDT | file `C118F50D` | Dùng loader USB ở mục 4.9, không cần flash. Sửa trong ROM thì như dòng trên |
 | Cấu hình RAM (APCB) | mục 4.2 | Sửa đủ bản sao, tính lại checksum. Rủi ro không khởi động được cao nhất |
 
 ### Quy trình patch EC
@@ -626,20 +748,22 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 - **BIOS hỏng:** nạp lại dump gốc vào chip SPI 32 MiB bằng programmer ngoài. Cấu trúc slot A/B có thể tự cứu một số lỗi PSP/AGESA **[I]**, nhưng không bao gồm FV chính (mục 4.2). Không trông vào nó.
 - **Trước khi nạp BIOS, lưu BitLocker recovery key.** Nạp dump cũ cũng đưa fTPM NVRAM về trạng thái cũ, nên Windows có thể đòi khóa này **[I]**.
 - **Đừng nạp nguyên ROM hãng nếu có dump của máy.** Vùng `0x19B0000` của ROM hãng toàn FFh, nên có thể làm mất khóa Windows OEM và dữ liệu fTPM **[I]**.
+- **Khôi phục bằng USB của AMI: chưa rõ.** Module PEI `FsRecovery` có tên file `1AZKI.BIN` **[V]**, có vẻ là tên ảnh khôi phục trên USB **[I]**. Cách kích hoạt: **[U]**. Có thể không chạy khi máy treo ở DXE. Không coi là đường cứu.
 - **EC hỏng.** Không tìm thấy nguyên ảnh EC 131072 byte hoặc chuỗi `ITE EC-V` trong ba ROM hay 3228 file `body.bin` trên mỗi ROM sau `UEFIExtract all` **[V]**. Phép tìm không loại trừ ảnh khác phiên bản, bị chia nhỏ hoặc chưa giải nén. Không dựa vào flash BIOS để cứu EC. EC có vẻ dùng flash bên trong chip (header của `FEC64.NSH` ghi "eFlash") **[I]**, nên programmer SPI thông thường có thể không cứu được. Cách nạp ngoài cho EC trên board này: **[U]**. Với máy đã dump, file hãng thay được cho dump EC vì chỉ khác byte tự ghi `0x4D` (mục 5.9). Dump EC hay file hãng đều không cứu được EC chết nếu thiếu cách này, vì `ifu` cần EC còn trả lời. Hướng khả dĩ là Arduino Mega với [ecflash](https://github.com/system76/ecflash) **[I]**, còn thiếu mã chip và sơ đồ chân. Lệnh `isp` của nó lưu `backup.rom` rồi **xóa và ghi** nếu khác file đưa vào; phải sửa mã để dừng sau bước lưu nếu chỉ muốn đọc. **Tìm ra cách này trước khi flash EC mod đầu tiên.**
 
 ---
 
 ## 9. Việc còn mở
 
+- Kết quả ba bản loader trên máy thật; thứ gì đánh thức CPU khi ngủ (mục 4.9).
 - Trạng thái fuse PSB, model và điện áp chip SPI, mã chính xác của chip EC (cần máy thật). Nhánh `/S` của `ifu` in dòng `SPIDeviceID=` (hàm `0x2C74`) **[V]**; chụp màn hình khi dump để có ID này. Đây là ID của flash, chưa chắc suy ra được mã chip EC **[I]**.
-- ROM Armor có bật không; AFU có từ chối ROM có chữ ký capsule hỏng không.
+- ROM Armor có bật không.
 - Menu BIOS nào thực sự hiện trên máy (cần ảnh chụp các tab).
 - Quạt, sạc và bàn phím có hoạt động bình thường sau khi dump EC (nhánh `FC`) mà chưa tắt máy không.
 - Ai đặt bit 1 và 2 của XDATA `0x9554` để kích hoạt crash dump của EC (manh mối ở mục 5.8).
 - Khi nào máy ghi lại APCB và APOB; ý nghĩa nhóm `GNBG` và PSP soft fuse `0xC141`.
 - Phần mềm nào ghi EC RAM 0x9F/0xA0. Khởi động lại, tắt máy hoặc ngủ có làm reset EC không.
 - Ánh xạ I2EC của host cho cả dải `0x90xx–0x97xx`, và phần mềm nào dùng hộp thư `0x96F0`.
-- Địa chỉ PWM từ host, giá trị cảm biến khi giao dịch SMBus lỗi, tải của PWM 0x1803 và 0x1807.
+- Giá trị cảm biến khi giao dịch SMBus lỗi, tải của PWM 0x1803 và 0x1807.
 - Xác nhận charger BQ24780S và điện trở đo dòng, hành vi bypass khi pin 0%, ý nghĩa APCB token `0xB331378E`.
 - Bảng xử lý nút bấm và bàn phím trượt trong EC.
