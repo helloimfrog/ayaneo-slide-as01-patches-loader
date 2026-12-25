@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Frog's Bootloader on the EFI partition of an AYANEO Slide (AS01).
+# Install Frog's OS Loader on the EFI partition of an AYANEO Slide (AS01).
 #   sudo sh install_linux.sh          install or update
 #   sudo sh install_linux.sh remove   take it away again
 # Keeps every other boot entry. Signs the loader and memtest with the sbctl key of this machine, or,
@@ -8,7 +8,7 @@
 set -eu
 LC_ALL=C; export LC_ALL
 VARS=/sys/firmware/efi/efivars
-KEYS=/var/lib/frogs-bootloader
+KEYS=/var/lib/frogs-os-loader
 LOADER='\EFI\AS01\loader.efi'
 fail() { echo "STOP: $*" >&2; exit 1; }
 need() { for c; do command -v "$c" >/dev/null || fail "please install $c"; done; }
@@ -32,8 +32,8 @@ here=$ESP/EFI/AS01
 echo "EFI partition: $ESP ($disk, partition $part)"
 
 # Our own entry, and entries of other systems that "Fix Invalid Signature" made start through the loader.
-entries() { efibootmgr | grep -iF "$LOADER" | sed -n "s/^Boot\\([0-9A-Fa-f]\\{4\\}\\)[* ]*Frog's Bootloader.*/\\1/p"; }
-others() { efibootmgr | grep -iF "$LOADER" | grep -v "^Boot[0-9A-Fa-f]\{4\}[* ]*Frog's Bootloader" || true; }
+entries() { efibootmgr | grep -iF "$LOADER" | sed -n "s/^Boot\\([0-9A-Fa-f]\\{4\\}\\)[* ]*Frog's OS Loader.*/\\1/p"; }
+others() { efibootmgr | grep -iF "$LOADER" | grep -v "^Boot[0-9A-Fa-f]\{4\}[* ]*Frog's OS Loader" || true; }
 drop_entries() { for n in $(entries); do efibootmgr -q -b "$n" -B; done; }
 
 if [ "${1:-}" = remove ]; then
@@ -64,7 +64,7 @@ elif command -v sbsign >/dev/null; then
     need openssl
     cert=$KEYS/db.pem
     [ -f "$cert" ] || (umask 077; mkdir -p $KEYS; openssl req -new -x509 -newkey rsa:2048 -sha256 -days 7300 -nodes \
-        -subj "/CN=Frog's Bootloader key/" -keyout $KEYS/db.key -out $cert 2>/dev/null) || fail "no key"
+        -subj "/CN=Frog's OS Loader key/" -keyout $KEYS/db.key -out $cert 2>/dev/null) || fail "no key"
     for f in loader memtest; do sbsign --key $KEYS/db.key --cert $cert --output "$work/$f.efi" "$work/$f.efi" 2>/dev/null || fail "sbsign could not sign $f"; done
 fi
 
@@ -119,7 +119,7 @@ case $folder in
 esac
 
 drop_entries
-efibootmgr -q -c -d "$disk" -p "$part" -L "Frog's Bootloader" -l "$LOADER"
+efibootmgr -q -c -d "$disk" -p "$part" -L "Frog's OS Loader" -l "$LOADER"
 sync
 new=$(entries)
 [ -n "$new" ] && efibootmgr | grep -qi "^BootOrder: $new" || fail "the firmware did not keep the boot entry as the first one"

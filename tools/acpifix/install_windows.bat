@@ -1,6 +1,6 @@
 <# :
 @echo off
-rem Installs Frog's Bootloader on the EFI partition of an AYANEO Slide (AS01).
+rem Installs Frog's OS Loader on the EFI partition of an AYANEO Slide (AS01).
 rem Right-click, then "Run as administrator". Keeps every other boot entry.
 rem Signs the loader and memtest with a key made on this machine. The EC flash tools stay unsigned on purpose.
 setlocal
@@ -18,7 +18,7 @@ exit /b
 #>
 $ErrorActionPreference = 'Stop'
 $Loader = '\EFI\AS01\loader.efi'
-$KeyName = "CN=Frog's Bootloader key"
+$KeyName = "CN=Frog's OS Loader key"
 $Steps = @'
 
 To let Secure Boot accept the loader, once:
@@ -39,7 +39,7 @@ function Invoke-Tool([string]$Tool, [string[]]$Arguments) {
 function Get-Entry([switch]$Other) {
     $text = (Invoke-Tool bcdedit '/enum', 'firmware') -join "`n"
     foreach ($block in $text -split "`n\s*`n") {
-        if ($block.Contains("Frog's Bootloader") -eq $Other) { continue }
+        if ($block.Contains("Frog's OS Loader") -eq $Other) { continue }
         if ($block.ToLower().Contains($Loader.ToLower()) -and $block -match '\{[0-9a-fA-F-]{36}\}') { $Matches[0] }
     }
 }
@@ -126,7 +126,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $kit 'EFI\AS01\ecflash') $here -Recurse
 
     Remove-Entry
-    $copied = (Invoke-Tool bcdedit '/copy', '{bootmgr}', '/d', "Frog's Bootloader") -join ' '
+    $copied = (Invoke-Tool bcdedit '/copy', '{bootmgr}', '/d', "Frog's OS Loader") -join ' '
     if ($copied -notmatch '\{[0-9a-fA-F-]{36}\}') { throw "no boot entry was made: $copied" }
     $id = $Matches[0]
     Invoke-Tool bcdedit '/set', $id, 'path', $Loader | Out-Null

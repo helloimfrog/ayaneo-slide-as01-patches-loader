@@ -25,6 +25,18 @@ MEMTEST=out/mt86plus_9.20.binaries.zip
 echo "343618e528bc8960c29a99eed86a35b78f39f39cf15ca21395e4876b26e5b3e3  $MEMTEST" | shasum -a 256 -c - >/dev/null
 unzip -p "$MEMTEST" mt86p_920_x86_64_unsigned > "$USB/EFI/AS01/memtest.efi"
 
+# With a key on this computer: sign the two programs, and add the certificate for the BIOS (AGENTS.md 4.9).
+# Never sign the EC flash tools: a trusted shell starts any file. A test build (EXTRA) stays unsigned too.
+KEY=${KEY:-$HOME/.config/frogs-os-loader}
+if [ -f "$KEY/db.key" ] && [ -z "${EXTRA:-}" ]; then
+    for f in EFI/BOOT/BOOTX64.EFI EFI/AS01/memtest.efi; do
+        osslsigncode sign -h sha256 -certs "$KEY/db.pem" -key "$KEY/db.key" -in "$USB/$f" -out out/signed.efi >/dev/null
+        mv out/signed.efi "$USB/$f"
+    done
+    openssl x509 -in "$KEY/db.pem" -outform der -out "$USB/EFI/AS01/AS01.cer"
+    echo "Signed with $KEY"
+fi
+
 cp install_linux.sh install_windows.bat "$USB/"
 (cd "$USB" && find EFI -type f | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
 shasum -a 256 "$USB/EFI/BOOT/BOOTX64.EFI"

@@ -491,6 +491,12 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(set(re.findall(r"^\s*for f in (.*?); do s?b?", text, re.M)), {"loader memtest"})
         self.assertLess(text.index("exit 2"), text.index("efibootmgr -q -c"))
 
+    def test_build_signs_two_files(self):
+        text = (self.FOLDER / "build.sh").read_text("ascii")
+        self.assertEqual(re.findall(r"^ *for f in (.*); do$", text, re.M), ["EFI/BOOT/BOOTX64.EFI EFI/AS01/memtest.efi"])
+        self.assertEqual(text.count("osslsigncode sign"), 1)
+        self.assertLess(text.index("osslsigncode sign"), text.index("> SHA256SUMS"))
+
     def test_windows_script(self):
         raw = (self.FOLDER / "install_windows.bat").read_bytes()
         self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))

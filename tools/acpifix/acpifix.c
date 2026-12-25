@@ -1,6 +1,6 @@
-// Frog's Bootloader for AS01: patch the live ACPI tables in RAM, then start the chosen system.
+// Frog's OS Loader for AS01: patch the live ACPI tables in RAM, then start the chosen system.
 // Writes no file or flash. UEFI variables: files refused by Secure Boot, files that the user allowed and their boot
-// entries (Tools, D), and OsIndications (Tools, E). EC writes: only the standby flag (EC RAM B0h).
+// entries (Tools, D), OsIndications (Tools, E), and the system that the user picked last. EC writes: only the standby flag (EC RAM B0h).
 // The menu items "Flash ... EC" start the vendor flash tool; this program never flashes by itself.
 // Under Secure Boot every file goes through LoadImage, so the firmware checks its signature.
 typedef unsigned char u8;
@@ -333,7 +333,7 @@ static const u16 *const LOADERS[] = {
     L"shimx64.efi", L"steamcl.efi", L"systemd-bootx64.efi", L"grubx64.efi", L"refind_x64.efi", L"limine_x64.efi", L"limine.efi",
     L"bootx64.efi",
 };
-static const char MARK[] = "AS01-FROGS-BOOTLOADER";  // recognises other copies of this program
+static const char MARK[] = "AS01-FROGS-BOOTLOADER";  // recognises other copies of this program, older ones too: never change it
 static System *sys;
 static int secure_boot;
 
@@ -341,10 +341,9 @@ static int secure_boot;
 // 1080x1920, and its BIOS turns the picture only inside its own menus: the ScreenRotation module takes its
 // GOP hooks away just before a boot application starts (AGENTS.md 4.9).
 enum { BLACK = 0, WHITE = 0xFFFFFF };  // black and white only; the highlight is black on white
-typedef struct { u32 w, h; const u8 *bits; } Font;
-#define GLYPHS 95
-static const Font BIG = {24, 48, FONT}, SMALL = {16, 32, FONT + GLYPHS * 24 * 48 / 2};
-_Static_assert(sizeof FONT == GLYPHS * (24 * 48 + 16 * 32) / 2, "font.bin");
+#define SCALE 2  // text size: screen pixels per dot of the 8x16 font
+enum { CELL_W = 8 * SCALE, CELL_H = 16 * SCALE };
+_Static_assert(sizeof FONT == 95 * 16, "font.bin");
 static const u32 PANEL[2] = {1080, 1920};
 static Gop *gop;
 static u32 W, H, *canvas, *strip;
@@ -366,18 +365,17 @@ static void fill(u32 x, u32 y, u32 w, u32 h, u32 color) {
         for (u32 i = x; i < x + w && i < W; i++) canvas[j * W + i] = color;
 }
 
-static void draw(const Font *f, u32 x, u32 y, char c, int inverse) {
-    if (!gop || x + f->w > W || y + f->h > H) return;
+static void draw(u32 x, u32 y, char c, int inverse) {
+    if (!gop || x + CELL_W > W || y + CELL_H > H) return;
     if (c < 0x20 || c > 0x7e) c = '?';
-    const u8 *bits = f->bits + (u32)(c - 0x20) * f->w * f->h / 2;
-    for (u32 i = 0; i < f->w * f->h; i++) {
-        u32 a = i & 1 ? bits[i / 2] & 15 : bits[i / 2] >> 4;
-        canvas[(y + i / f->w) * W + x + i % f->w] = (inverse ? 15 - a : a) * 0x111111;
-    }
+    const u8 *rows = FONT + (c - 0x20) * 16;
+    for (u32 j = 0; j < CELL_H; j++)
+        for (u32 i = 0; i < CELL_W; i++)
+            canvas[(y + j) * W + x + i] = (rows[j / SCALE] >> (7 - i / SCALE) & 1) != inverse ? WHITE : BLACK;
 }
 
-static u32 text(const Font *f, u32 x, u32 y, const char *s, int inverse) {
-    for (; *s; s++, x += f->w) draw(f, x, y, *s, inverse);
+static u32 text(u32 x, u32 y, const char *s, int inverse) {
+    for (; *s; s++, x += CELL_W) draw(x, y, *s, inverse);
     return x;
 }
 
@@ -410,8 +408,8 @@ static void screen_init(void) {
     show(0, 0, W, H);
 }
 
-// ---- Log, small font. print() goes to the screen at each newline, a little slower than it could.
-#define LOG_TOP 80
+// ---- Log. print() goes to the screen at each newline, a little slower than it could.
+#define LOG_TOP 64
 #define LOG_LINE_US 30000
 static u32 log_x, log_y;
 
@@ -425,14 +423,14 @@ static void print(const char *s) {
         return;
     }
     for (; *s; s++) {
-        if (*s != '\n' && log_x + SMALL.w <= W) { draw(&SMALL, log_x, log_y, *s, 0); log_x += SMALL.w; }
+        if (*s != '\n' && log_x + CELL_W <= W) { draw(log_x, log_y, *s, 0); log_x += CELL_W; }
         if (*s != '\n') continue;
-        show(0, log_y, W, SMALL.h);
+        show(0, log_y, W, CELL_H);
         pause_us(LOG_LINE_US);
         log_x = 24;
-        if (log_y + 2 * SMALL.h <= H) { log_y += SMALL.h; continue; }
-        for (u32 i = LOG_TOP * W; i < log_y * W; i++) canvas[i] = canvas[i + SMALL.h * W];
-        fill(0, log_y, W, SMALL.h, BLACK);
+        if (log_y + 2 * CELL_H <= H) { log_y += CELL_H; continue; }
+        for (u32 i = LOG_TOP * W; i < log_y * W; i++) canvas[i] = canvas[i + CELL_H * W];
+        fill(0, log_y, W, CELL_H, BLACK);
         show(0, LOG_TOP, W, H - LOG_TOP);
     }
 }
@@ -440,7 +438,7 @@ static void print(const char *s) {
 static void log_open(const char *title) {
     if (!gop) sys->out->clear(sys->out);
     fill(0, 0, W, H, BLACK);
-    text(&BIG, 24, 16, title, 0);
+    text(24, 16, title, 0);
     show(0, 0, W, H);
     log_x = 24, log_y = LOG_TOP;
 }
@@ -494,7 +492,7 @@ static void list_tables(void) {
         const u8 *t = (const u8 *)get(xsdt + at, 8);
         char name[6] = {' '};
         for (int i = 0; t && i < 4; i++) name[i + 1] = (char)t[i];
-        if (log_x + 6 * SMALL.w > W) print("\n        ");
+        if (log_x + 6 * CELL_W > W) print("\n        ");
         print(name);
     }
     print("\n");
@@ -780,7 +778,7 @@ static void find_fallback(Handle device, File *root) {
     if (size) add_file(device, root, FALLBACK, L"BOOT", "Other system (EFI\\BOOT)");
 }
 
-// Windows first, so that it stays the default.
+// Windows first: it is selected until the user picks another system.
 static void find_systems(void) {
     Handle *handles;
     u64 count;
@@ -976,6 +974,33 @@ static int chosen_in_bios(void) {  // which system this program was started for,
     return -1;
 }
 
+// ---- The system that the user picked last is selected in the menu next time. Kept as a device path (partition and file),
+// because the order and the handles change with the drives that are connected.
+#define LAST L"FrogLastSystem"
+static const Os *picked;  // picked in the menu and about to start, or 0
+
+static int last_system(void) {  // index in found[]; -1: nothing saved, -2: saved, but not found now
+    static u8 path[512];
+    u64 size = sizeof path;
+    if (sys->runtime->get_variable(LAST, &FROG, 0, &size, path) || !path_ok(path, size)) return -1;
+    for (int i = 0; i < found_count; i++) if (entry_starts(path, &found[i])) return i;
+    return -2;
+}
+
+static void remember(const Os *os) {
+    static u8 path[42 + 256];
+    const u8 *own, *drive;
+    if (os - found == last_system()) return;  // no needless write
+    u64 status = sys->boot->handle_protocol(os->device, &PATH, (void **)&own);
+    if (!status && (drive = drive_node(own))) {
+        for (int i = 0; i < 42; i++) path[i] = drive[i];
+        file_node(path + 42, os->path);
+        status = sys->runtime->set_variable(LAST, &FROG, 3, 42 + path_size(path + 42), path);
+    } else status = 1;
+    if (status) SKIP(); else OK();
+    print(status ? "This choice could not be saved for the next start\n" : "Saved: the menu selects this system next time\n");
+}
+
 // ---- Start a system
 static void show_machine(void) {
     static const char *const LABEL[] = {"flag ", ", screen off ", ", standby ", ", low power ",
@@ -1017,6 +1042,26 @@ static int apply_patches(void) {  // once per power-on; returns the number of sk
     return skipped;
 }
 
+// Pin 32 of the GPIO controller is the interrupt of the touch screen. An AS01 was seen to start with it on (18043B00h).
+// Windows never clears a pin that it did not enable itself, so the pin then interrupts without end and Windows stops
+// with 0x133 (AGENTS.md 4.9). Bit 12 delivers the interrupt. Bit 11 stayed set after the write; that is harmless,
+// the AMD driver masks a pin with bit 12 off and bit 11 on. Windows turns the pin on later.
+#ifndef TOUCH_PIN  // a test build can give another address
+#define TOUCH_PIN 0xFED81580
+#endif
+static int touch_pin_off(void) {  // returns 1 if the pin may still be on
+    if (ec_state == EC_UNKNOWN) return 0;  // not an AS01
+    volatile u32 *reg = (volatile u32 *)TOUCH_PIN;
+    u32 old = *reg, now = old;
+    if (old == 0xFFFFFFFF) { SKIP(); print("GPIO pin 32, touch screen: no answer\n"); return 1; }
+    if (old & 0x1000) { *reg = old & ~0x1800u; now = *reg; }
+    if (now & 0x1000) SKIP(); else OK();
+    print("GPIO pin 32, touch screen: "); hex(old, 8);
+    if (old & 0x1000) { print(", interrupt was on, now "); hex(now, 8); }
+    print(now & 0x1000 ? ", STILL ON\n" : ", off\n");
+    return (now & 0x1000) != 0;
+}
+
 static const char *start(Handle self, Handle device, const u16 *path, const char *options) {
     static u16 wide_options[64];
     Handle image;
@@ -1025,6 +1070,7 @@ static const char *start(Handle self, Handle device, const u16 *path, const char
     u64 status = load(self, device, path, &image);
     if (!status) {
         OK(); print(secure_boot ? "Signature accepted by Secure Boot\n" : "Loaded, Secure Boot is off: signature not checked\n");
+        if (picked) remember(picked);  // only now: a system that cannot load must not be selected next time
         if (options && !sys->boot->handle_protocol(image, &LOADED, (void **)&loaded)) {
             u32 n = 0;
             for (; options[n]; n++) wide_options[n] = (u8)options[n];
@@ -1104,7 +1150,7 @@ static const char *flash(Handle self, Handle device, int kit) {
         char echo[2] = {WORD[i], 0};
         if ((c & ~0x20) != WORD[i]) { sys->boot->unload_image(image); return 0; }
         print(echo);
-        show(0, log_y, W, SMALL.h);
+        show(0, log_y, W, CELL_H);
     }
     print("\nStarting the shell. It reads and compares the EC first.\n");
     sys->boot->watchdog(0, 0, 0, 0);
@@ -1202,30 +1248,30 @@ static const char *tool(Handle self, Handle device, int n) {
 }
 
 // ---- Menu
-#define TIMEOUT 10  // seconds
-static int menu(const char *message, int *ticks) {
-    static int at;
-    static const char *const EC_NAME[] = {"Frog's Bootloader For AS01 (Unknown EC)", "Frog's Bootloader For AS01 (Original EC)",
-                                          "Frog's Bootloader For AS01 (Modded EC)", "Frog's Bootloader For AS01 (Checking EC...)"};
-    const u32 line = BIG.h + 4, left = 48;
+static int menu(const char *message) {  // waits for the user, never starts anything by itself
+    static int at = -1;
+    static const char *const EC_NAME[] = {"Frog's OS Loader For AS01 (Unknown EC)", "Frog's OS Loader For AS01 (Original EC)",
+                                          "Frog's OS Loader For AS01 (Modded EC)", "Frog's OS Loader For AS01 (Checking EC...)"};
+    const u32 line = CELL_H + 4, left = 48, footer = H - 2 * line - 12;
     int rows = (int)((H - 40) / line) - 10, first = 0;  // rows for systems: the rest is title, tools and footer
     Key key;
     if (rows < 1) rows = 1;
-    if (at >= found_count + COUNT(TOOLS)) at = 0;
     for (int redraw = 1;;) {
         if (redraw) {
+            if (at < 0) at = last_system();
+            if (at < 0) at = 0;
             u32 y = 20;
             fill(0, 0, W, H, BLACK);
-            text(&BIG, left, y, EC_NAME[ec_state], 0);
+            text(left, y, EC_NAME[ec_state], 0);
             y += line + line / 2;
             if (at < found_count && at < first) first = at;
             if (at < found_count && at >= first + rows) first = at - rows + 1;
             for (int i = first; i < found_count + COUNT(TOOLS); i++) {
                 if (i >= first + rows && i < found_count) i = found_count;
                 if (i == found_count) {
-                    if (!found_count) { text(&BIG, left, y, "No system was found.", 0); y += line; }
+                    if (!found_count) { text(left, y, "No system was found.", 0); y += line; }
                     y += line / 2;
-                    text(&BIG, left, y, "Tools:", 0);
+                    text(left, y, "Tools:", 0);
                     y += line;
                 }
                 int is_tool = i >= found_count, n = is_tool ? i - found_count : i + 1;
@@ -1233,36 +1279,25 @@ static int menu(const char *message, int *ticks) {
                 if (is_tool) label[1] = (char)('A' + n);
                 else { label[1] = (char)('0' + n % 10); if (n > 9) label[0] = (char)('0' + n / 10); }
                 fill(0, y - 2, W, line, i == at ? WHITE : BLACK);
-                text(&BIG, text(&BIG, left, y, label, i == at), y, is_tool ? TOOLS[n] : found[i].name, i == at);
+                text(text(left, y, label, i == at), y, is_tool ? TOOLS[n] : found[i].name, i == at);
                 y += line;
             }
-            if (message) text(&SMALL, left, H - 2 * line, message, 0);
-            text(&SMALL, left, H - SMALL.h - 12, "Up/Down  Enter  Tab: tools  R: search all drives again", 0);
+            if (message) text(left, footer, message, 0);
+            text(left, H - CELL_H - 12, "Up/Down  Enter  Tab: tools  R: search all drives again", 0);
             redraw = 0;
             show(0, 0, W, H);
-            if (!gop) print(message ? message : "No graphics. Enter starts the first system.\n");
-        }
-        if (*ticks >= 0 && found_count) {
-            if (*ticks % 20 == 0) {
-                char left_text[] = "Auto-start after 00s";
-                left_text[17] = (char)('0' + *ticks / 200), left_text[18] = (char)('0' + *ticks / 20 % 10);
-                fill(left, H - 2 * line, W - left, SMALL.h, BLACK);
-                text(&SMALL, left, H - 2 * line, left_text, 0);
-                show(0, H - 2 * line, W, SMALL.h);
-            }
-            if (!(*ticks)--) return at;
+            if (!gop) print(message ? message : "No graphics. Enter starts the system of last time, or the first one.\n");
         }
         redraw = probe_step(50);
         pause_us(50000);
         if (sys->in->read(sys->in, &key)) continue;
-        *ticks = -1;  // any key stops the countdown
         redraw = 1;
         int c = lower(key.character), count = found_count + COUNT(TOOLS);
         if (c == '\r') return at;
         if (c == '\t') at = at < found_count ? found_count : 0;
         else if (c >= '1' && c <= '9' && c - '1' < found_count) return at = c - '1';
         else if (c >= 'a' && c < 'a' + COUNT(TOOLS)) return at = found_count + c - 'a';
-        else if (c == 'r') { connect_all(); find_systems(); at = 0; }
+        else if (c == 'r') { connect_all(); find_systems(); at = -1; }
         if (key.scan == 1) at = (at + count - 1) % count;
         if (key.scan == 2) at = (at + 1) % count;
     }
@@ -1271,7 +1306,6 @@ static int menu(const char *message, int *ticks) {
 u64 efi_main(Handle self, System *system) {
     Key key;
     const char *message = 0;
-    int ticks = TIMEOUT * 20;
     sys = system;
     sys->boot->watchdog(0, 0, 0, 0);  // no firmware reset while waiting here or flashing
     if (sys->boot->handle_protocol(self, &LOADED, (void **)&me)) return 1;
@@ -1287,24 +1321,25 @@ u64 efi_main(Handle self, System *system) {
         root->close(root);
     }
     find_systems();
-    if (!found_count) { connect_all(); find_systems(); }
+    if (!found_count || last_system() == -2) { connect_all(); find_systems(); }
     // Drop the Enter that picked this program in the firmware boot menu.
     sys->in->reset(sys->in, 0);
     pause_us(200000);
     while (!sys->in->read(sys->in, &key)) {}
     for (int direct = chosen_in_bios();; direct = -1) {
-        int pick = direct >= 0 ? direct : menu(message, &ticks);
-        ticks = -1;
+        int pick = direct >= 0 ? direct : menu(message);
         if (pick >= found_count) { message = tool(self, me->device, pick - found_count); continue; }
         const Os *os = &found[pick];
         log_open("Booting");
-        text(&BIG, 24 + 8 * BIG.w, 16, os->name, 0);
+        text(24 + 8 * CELL_W, 16, os->name, 0);
         show(0, 0, W, LOG_TOP);
         show_machine();
         if (apply_patches()) pause_us(3000000);
+        if (touch_pin_off()) pause_us(3000000);
         starting = os->name;
+        picked = direct < 0 ? os : 0;
         message = start(self, os->device, os->path, 0);
-        starting = 0;
+        starting = 0, picked = 0;
     }
 }
 #endif
