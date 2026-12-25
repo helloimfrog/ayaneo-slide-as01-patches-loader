@@ -24,6 +24,8 @@ from hashlib import sha256
 from pathlib import Path
 import sys
 
+from verify_stock import require
+
 STOCK = "c710986f9f89c84d27d386f3b618adbe53659239e55519199f7c3f138f4282cb"
 FLAG, SPEED, MAGIC = 0x04B0, 0x04B9, 0x5A  # SPEED: PWM to put back after standby, 0 = none
 HOT, COOL = 90, 75  # degrees C, chosen by us, not vendor values
@@ -41,7 +43,7 @@ HELPER = bytes.fromhex(
     f"901804 f0 e4 90{SPEED:04x} f0"    # put the speed back once
     "02a5d4"                            # vendor routine
 )
-# Fifth image, now on a real machine: no emergency.
+# Version 5, no emergency. Kept so that the flash kits recognise an EC that still runs it.
 HELPER_V5 = bytes.fromhex(
     "9000b0 e0 6401 6007"               # XDATA 00B0 == 1 (machine on): check the flag
     f"e4 90{FLAG:04x} f0 8018"          # machine off: clear the flag, go to "awake"
@@ -71,11 +73,6 @@ def patches(helper):
 
 
 PATCHES, PATCHES_V5 = patches(HELPER), patches(HELPER_V5)
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
 
 
 def build(image, patches=PATCHES):

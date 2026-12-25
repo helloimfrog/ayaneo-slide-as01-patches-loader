@@ -1,8 +1,8 @@
-// AS01 ACPI fixer: choose a patch level, patch the live ACPI tables in RAM, start Windows.
-// Writes no file, UEFI variable or flash. Reads 9 bytes of EC RAM.
-// EC writes: item F and the stuck fan check use the fan override and fan PWM, nothing else.
-// Levels D and E add a table that Windows runs at standby (uphk.asl).
-// Items 1 and 2 start the vendor flash tool from \\ecflash. This program never flashes by itself.
+// AS01 ACPI fixer: choose a patch level, patch the live ACPI tables in RAM, start the OS.
+// Writes no file, UEFI variable or flash.
+// EC writes: the fan override and fan PWM (item F, stuck fan check) and the standby flag (EC RAM B0h).
+// Levels D and E add a table that the OS runs at standby (uphk.asl).
+// Items 1 and 2 start the vendor flash tool from \ecflash. This program never flashes by itself.
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;

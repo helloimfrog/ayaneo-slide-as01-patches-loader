@@ -13,7 +13,8 @@ from pathlib import Path
 import lzma
 import sys
 
-from patch_acpi import ROM_GROUPS, apply, require
+from patch_acpi import ROM_GROUPS, apply
+from verify_stock import require
 
 # Main FV up to the Windows key area; the same in the 32G vendor ROM and dump.
 FV = slice(0x1000000, 0x19B0000)
@@ -21,7 +22,8 @@ FV_SHA256 = "b2bcac5181f2227df1d819c86fabc36b7ca7e8e4ccc34d55774d6da0a80c4889"
 # LZMA stream in FFS 9E21FD93 (0x10D25C0): fixed-size section, no data checksum.
 START, END = 0x10D25F0, 0x12523E4
 HEADER = bytes.fromhex("5d00000001") + (0x5BD010).to_bytes(8, "little")
-TABLES = {"ac": (0x4927CC, 34326), "touch": (0x4927CC, 34326), "button": (0x50BF4C, 3477), "signal": (0x4927CC, 34326)}
+DSDT = 0x4927CC, 34326  # offset and size in the decompressed FV
+TABLES = {"ac": DSDT, "touch": DSDT, "button": (0x50BF4C, 3477), "signal": DSDT}
 
 
 def unpack(rom):

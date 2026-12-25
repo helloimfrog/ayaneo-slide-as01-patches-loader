@@ -125,6 +125,13 @@ class StockTests(unittest.TestCase):
             stock.check_bios(data, "32G")
 
 
+def host_test(folder):
+    """Compile acpifix.c for this machine and return the program."""
+    (folder / "patches.h").write_text(patch_acpi.header())
+    run(["clang", "-DHOST_TEST", f"-I{folder}", stock.TOOLS / "acpifix/acpifix.c", "-o", folder / "t"], check=True)
+    return folder / "t"
+
+
 class ACPITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -197,22 +204,20 @@ class ACPITests(unittest.TestCase):
     def test_c_patcher_matches_python(self):
         with TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            (tmp / "patches.h").write_text(patch_acpi.header())
-            run(["clang", "-DHOST_TEST", f"-I{tmp}", stock.TOOLS / "acpifix/acpifix.c", "-o", tmp / "t"], check=True)
+            program = host_test(tmp)
             for number, (group, table) in enumerate(self.tables.items()):
                 (tmp / "in").write_bytes(table)
-                self.assertEqual(run([tmp / "t", tmp / "in", tmp / "out", str(number)]).returncode, 0)
+                self.assertEqual(run([program, tmp / "in", tmp / "out", str(number)]).returncode, 0)
                 self.assertEqual((tmp / "out").read_bytes(), patch_acpi.apply(table, group))
-                self.assertEqual(run([tmp / "t", tmp / "out", tmp / "no", str(number)]).returncode, 1)
+                self.assertEqual(run([program, tmp / "out", tmp / "no", str(number)]).returncode, 1)
                 (tmp / "in").write_bytes(table[:-1] + bytes([table[-1] ^ 1]))
-                self.assertEqual(run([tmp / "t", tmp / "in", tmp / "no", str(number)]).returncode, 1)
+                self.assertEqual(run([program, tmp / "in", tmp / "no", str(number)]).returncode, 1)
                 self.assertFalse((tmp / "no").exists())
 
+    @unittest.skipUnless(which("clang"), "clang not installed")
     def test_fan_stop_test(self):
         with TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            (tmp / "patches.h").write_text(patch_acpi.header())
-            run(["clang", "-DHOST_TEST", f"-I{tmp}", stock.TOOLS / "acpifix/acpifix.c", "-o", tmp / "t"], check=True)
+            program = host_test(Path(tmp))
             for case, result, stopped in (
                 ((34, 0, 0x4D, 0), "DONE", True),
                 ((34, 0, 0x80, 0), "DONE", True),
@@ -226,7 +231,7 @@ class ACPITests(unittest.TestCase):
                 ((34, 0x12, 0x4D, 0), "SKIPPED", False),
             ):
                 with self.subTest(case=case):
-                    out = run([tmp / "t", "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split("\n")
+                    out = run([program, "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split("\n")
                     writes = [line for line in out if line.startswith("W ")]
                     self.assertTrue(set(writes) <= {"W D1C8 A5", "W D1C8 00", "W 1804 00", "W 1804 4D", "W 1804 80"}, writes)
                     self.assertTrue(any(line.startswith(result) for line in out), out)
@@ -238,7 +243,7 @@ class ACPITests(unittest.TestCase):
                         self.assertEqual(writes, [])
             for case, want in (((40, 0xA5, 0, 5), ["W 1804 4D", "W D1C8 00", "RECOVER 1 0", "END 0 77"]),
                                ((40, 0, 0x4D, 5), ["RECOVER 0 0", "END 0 77"])):
-                out = run([tmp / "t", "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split()
+                out = run([program, "fan", *map(str, case)], capture_output=True, text=True, check=True).stdout.split()
                 self.assertEqual(out, " ".join(want).split())
 
     def test_rom_builder(self):
@@ -258,7 +263,6 @@ class ACPITests(unittest.TestCase):
                 build_bios_acpi.build(self.roms[variant], ["ac"])
         with self.assertRaisesRegex(ValueError, "as01-dump"):
             build_bios_acpi.main(["x", "in.rom", "/tmp/out.rom"])
-
 
 
 def run_8051(code, pc, xdata):
@@ -470,7 +474,6 @@ class SleepFanTests(unittest.TestCase):
         for bad in (self.mod, self.stock[:-1], bytes(0x20000)):
             with self.assertRaises(ValueError):
                 build_ec_sleepfan.build(bad)
-
 
 
 class AFUScriptTests(unittest.TestCase):
