@@ -12,7 +12,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
-import build_ec_sleepfan  # noqa: E402
+import build_ec  # noqa: E402
 
 EC = HERE.parent / "vendor/ec"
 OUT = HERE / "out"
@@ -65,7 +65,7 @@ echo If the machine is still on: hold the power button to turn it off.
 
 def main():
     stock = (EC / "ITE_Eii_00_AS01_A_V02001B.T6.bin").read_bytes()
-    mod = build_ec_sleepfan.build(stock)  # checks the vendor SHA-256
+    mod = build_ec.build(stock)  # checks the vendor SHA-256
 
     def running(image):  # the EC clears byte 4Dh of its own flash at its first start
         return image[:0x4D] + b"\0" + image[0x4E:]

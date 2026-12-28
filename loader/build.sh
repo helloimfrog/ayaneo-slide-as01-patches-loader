@@ -11,8 +11,9 @@ rm -rf "$USB"
 mkdir -p "$USB/EFI/BOOT" "$USB/EFI/AS01"
 python3 -B ../tools/patch_acpi.py --header > out/patches.h
 python3 -B build_ecflash.py
-for t in uphk gp18; do
-    iasl -p "out/$t" "$t.asl" > out/iasl.log || { cat out/iasl.log >&2; exit 1; }
+for asl in ../patches/*/*.asl; do
+    t=$(basename "$asl" .asl)
+    iasl -p "out/$t" "$asl" > out/iasl.log || { cat out/iasl.log >&2; exit 1; }
     { echo "static const u8 AML_$t[] = {"; xxd -i < "out/$t.aml"; echo "};"; } > "out/$t.h"
 done
 { echo "static const u8 FONT[] = {"; xxd -i < font.bin; echo "};"; } > out/font.h

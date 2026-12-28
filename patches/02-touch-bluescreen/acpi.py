@@ -1,0 +1,30 @@
+"""Touch screen interrupt. Loaded by tools/patch_acpi.py, which provides aml()."""
+
+ASEL_OLD = aml("14 48 04 'ASEL' 08"
+               "70 0C 0000A500 'TP_R' 5B 22 0A 0A 70 0C 0000E500 'TP_I' 5B 22 01"
+               "70 0C 0000E500 'TP_R' 5B 22 0A 05 70 0C 0000A500 'TP_I' 5B 22 0A 3C"
+               "70 0C 001A0410 'TP_I'")
+# Between ASEL and INTI: _CRS and _STA, moved but unchanged.
+TOUCH_MIDDLE = bytes.fromhex(
+    "144a075f4352530008574255461148060a648e1900010001020000010600801a"
+    "060014005c5f53422e49324341008c2000010001000b00000000000017000019"
+    "002300000020005c5f53422e4750494f008c2000010101000a00000000000017"
+    "00001900230000005a005c5f53422e4750494f007900a45742554614095f5354"
+    "4100a40a0f")
+INTI_OLD = aml("14 10 'INTI' 08 70 0C 001A0410 'TP_I'")
+INTO_OLD = aml("14 26 'INTO' 09 A0 0E 93 68 01 70 0C 0000E500 'TP_I'"
+               "A1 10 A0 0E 93 68 00 70 0C 0000A500 'TP_I'")
+# ASEL has no caller. Its body becomes Noop to make room.
+ASEL_NEW = aml("14 41 04 'ASEL' 08") + b"\xA3" * 58
+# TP_I = (TP_I & 0x1800) | 0x10040200
+INTI_NEW = aml("14 1B 'INTI' 08 70 7D 7B 'TP_I' 0B 0018 00 0C 00020410 00 'TP_I'")
+# TP_I = (TP_I & 0x1800) | 0x00A50000 | (Arg0 << 22)
+INTO_NEW = aml("14 22 'INTO' 09 70 7D 7D 7B 'TP_I' 0B 0018 00 0C 0000A500 00 79 68 0A 16 00 00 'TP_I'")
+
+GROUPS = {
+    # INTI/INTO must not set the GPIO interrupt bits owned by the GPIO driver.
+    "touch": (b"DSDT", None, [
+        (ASEL_OLD + TOUCH_MIDDLE + INTI_OLD + INTO_OLD,
+         ASEL_NEW + TOUCH_MIDDLE + INTI_NEW + INTO_NEW, 1),
+    ]),
+}

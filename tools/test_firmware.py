@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import build_ec_sleepfan
+import build_ec
 import ec8051
 import patch_acpi
 import verify_stock as stock
@@ -378,7 +378,7 @@ class StandbyHookTests(unittest.TestCase):
                 ' Device (GP18) { Name (_ADR, 0x00080002) } Device (SBRG) { Name (_ADR, 1)'
                 ' Device (EC0) { Name (_HID, EisaId ("PNP0C09")) } } } } }')
         out = acpiexec([c if c[0] == "\\" else self.EC + c for c in commands], dsdt,
-                       *((stock.ROOT / f"loader/{name}.asl").read_text() for name in ("uphk", "gp18")))
+                       *(file.read_text() for file in sorted(stock.ROOT.glob("patches/*/*.asl"))))
         self.assertNotIn("Exception", out.split("evaluate", 1)[-1])
         return out
 
@@ -416,7 +416,7 @@ class SleepFanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.stock = (stock.ROOT / "vendor/ec/ITE_Eii_00_AS01_A_V02001B.T6.bin").read_bytes()
-        cls.mod = build_ec_sleepfan.build(cls.stock)
+        cls.mod = build_ec.build(cls.stock)
 
     def fans(self, code, t1, t2=0, flag=0, state=1, manual=0, acpi=0x80, pwm=0x33, speed=0):
         xdata = {0x046B: t1, 0x0470: t2, 0x04B0: flag, 0x00B0: state, 0x91C8: manual, 0x00D0: acpi, 0x04B9: speed,
@@ -446,7 +446,7 @@ class SleepFanTests(unittest.TestCase):
                         self.assertEqual(new, light(self.stock, 16, *args) | {0x050F: percent} if broken else old)
 
     def test_matches_the_published_low_battery_patch(self):
-        only = build_ec_sleepfan.build(self.stock, [build_ec_sleepfan.BATTERY])
+        only = build_ec.build(self.stock, build_ec.FIXES["05-low-battery-fan"])
         self.assertEqual(sha256(only).hexdigest(), "336d911a158b17d4160d1c26ae411aca8c6d94332bfdc5af705edb3d79233fce")
 
     def test_simulator_reproduces_the_documented_curve(self):
@@ -501,7 +501,7 @@ class SleepFanTests(unittest.TestCase):
             self.assertEqual((got[0x04B0], got[0x1804]), (0, 0), state)
         # C462h: the replaced call (FB7Ch, stubbed with RET here) is still made, with R7 untouched.
         self.assertEqual(self.mod[0xFB7C:0xFBE0], self.stock[0xFB7C:0xFBE0])
-        self.assertEqual(build_ec_sleepfan.RESET.hex(), "e49004b0f002fb7c")
+        self.assertEqual(build_ec.FIXES["04-sleep-fan"][2][2].hex(), "e49004b0f002fb7c")
         old, new = (run_8051(code[:0xFB7C] + b"\x22" + code[0xFB7D:], 0xC462, {0x00D0: 0xFF, 0x04B0: 0x5A})
                     for code in (self.stock, self.mod))
         self.assertEqual((old, new), ({0x00D0: 0x7F, 0x04B0: 0x5A}, {0x00D0: 0x7F, 0x04B0: 0}))
@@ -513,7 +513,7 @@ class SleepFanTests(unittest.TestCase):
     def test_refuses_other_input(self):
         for bad in (self.mod, self.stock[:-1], bytes(0x20000)):
             with self.assertRaises(ValueError):
-                build_ec_sleepfan.build(bad)
+                build_ec.build(bad)
 
 
 class LinuxSleepScriptTests(unittest.TestCase):

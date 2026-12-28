@@ -1016,7 +1016,7 @@ static void show_machine(void) {
     if (ec_state == EC_UNKNOWN) { SKIP(); print("EC: no known AS01 EC answered\n"); return; }
     OK(); print("EC: 0.1B.1, "); print(ec_state == EC_MODDED ? "modified" : "original"); print(", chip ");
     number((u32)ec_read(0x6B)); print(" C, battery "); number((u32)ec_read(0x93)); print(ec_read(0x80) & 1 ? " %, charger in\n" : " %\n");
-    int v[9], sum = 0;  // written by uphk.asl
+    int v[9], sum = 0;  // written by patches/04-sleep-fan/uphk.asl
     for (int i = 0; i < 9; i++) sum |= v[i] = ec_read((u8)(FLAG + i));
     if (sum <= 0) return;
     INFO(); print("Last standby: ");
@@ -1024,26 +1024,7 @@ static void show_machine(void) {
     print(" s\n");
 }
 
-// Linux hangs when it wakes unless this port stays on (gp18.asl). Windows wakes without it, so it never gets the
-// table, also not when another system was tried first. Returns 1 when the fix is missing.
-#ifndef PORT  // a test build can name another device
-#define PORT "GP18"
-#endif
-static int keep_port_on(int windows) {
-    static u64 key;
-    static int added;
-    AcpiTable *acpi;
-    const char *error = 0;
-    if (windows) {
-        if (added && !sys->boot->locate_protocol(&ACPI_TABLE, 0, (void **)&acpi) && !acpi->uninstall(acpi, key)) added = 0;
-        INFO(); print(added ? "SSDT GP18: could not be removed, restart before using Windows\n" : "SSDT GP18: not for Windows, left out\n");
-        return added;
-    }
-    if (!added && !(error = in_dsdt(PORT) ? add_table(AML_gp18, sizeof AML_gp18, &key) : "port not found")) added = 1;
-    if (error) SKIP(); else OK();
-    print("SSDT GP18: wake from sleep in Linux"); if (error) { print(": "); print(error); } print("\n");
-    return error != 0;
-}
+#include "../patches/07-linux-wake-hang/loader.h"
 
 // Once per power-on; returns the number of skipped fixes. If one system fails to load and the user then picks one of
 // the other kind, that one keeps the brightness curve of the first: usable, only less even.
@@ -1071,25 +1052,7 @@ static int apply_patches(int windows) {
     return skipped;
 }
 
-// Pin 32 of the GPIO controller is the interrupt of the touch screen. An AS01 was seen to start with it on (18043B00h).
-// Windows never clears a pin that it did not enable itself, so the pin then interrupts without end and Windows stops
-// with 0x133 (AGENTS.md 4.9). Bit 12 delivers the interrupt. Bit 11 stayed set after the write; that is harmless,
-// the AMD driver masks a pin with bit 12 off and bit 11 on. Windows turns the pin on later.
-#ifndef TOUCH_PIN  // a test build can give another address
-#define TOUCH_PIN 0xFED81580
-#endif
-static int touch_pin_off(void) {  // returns 1 if the pin may still be on
-    if (ec_state == EC_UNKNOWN) return 0;  // not an AS01
-    volatile u32 *reg = (volatile u32 *)TOUCH_PIN;
-    u32 old = *reg, now = old;
-    if (old == 0xFFFFFFFF) { SKIP(); print("GPIO pin 32, touch screen: no answer\n"); return 1; }
-    if (old & 0x1000) { *reg = old & ~0x1800u; now = *reg; }
-    if (now & 0x1000) SKIP(); else OK();
-    print("GPIO pin 32, touch screen: "); hex(old, 8);
-    if (old & 0x1000) { print(", interrupt was on, now "); hex(now, 8); }
-    print(now & 0x1000 ? ", STILL ON\n" : ", off\n");
-    return (now & 0x1000) != 0;
-}
+#include "../patches/02-touch-bluescreen/loader.h"
 
 static const char *start(Handle self, Handle device, const u16 *path, const char *options) {
     static u16 wide_options[64];

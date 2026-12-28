@@ -99,7 +99,7 @@ collect() {
   cp "$SYS"/firmware/acpi/tables/{DSDT,SSDT*} "$LOG/tables/" 2>/dev/null || true   # never MSDM: it has the Windows key
   { uname -a; cat /proc/cmdline; grep -H . "$SYS"/power/{mem_sleep,pm_wakeup_irq} "$SYS"/bus/platform/drivers/amd_pmc/AMDI*/smu_* "$SYS"/power/suspend_stats/* \
       "$SYS"/class/dmi/id/bios_version "$SYS"/class/power_supply/*/{type,online,status} "$SYS"/module/amd_pmf/initstate
-    # New bytes of the "heartbeat" fix in tools/patch_acpi.py
+    # New bytes of the "heartbeat" fix in patches/06-linux-heartbeat/acpi.py
     if LC_ALL=C grep -qa $'M492\xA3\xA3\xA3' "$LOG"/tables/SSDT*; then echo "heartbeat fix: active"
     else echo "heartbeat fix: NOT active"; fi
     sha256sum {/efi,/boot/efi,/boot}/EFI/{AS01/loader.efi,BOOT/BOOTX64.EFI} 2>/dev/null
