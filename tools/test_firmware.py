@@ -126,11 +126,27 @@ class StockTests(unittest.TestCase):
             stock.check_bios(data, "32G")
 
 
-def host_test(folder):
-    """Compile acpifix.c for this machine and return the program."""
-    (folder / "patches.h").write_text(patch_acpi.header())
-    run(["clang", "-DHOST_TEST", f"-I{folder}", stock.TOOLS / "acpifix/acpifix.c", "-o", folder / "t"], check=True)
-    return folder / "t"
+needs_acpica = unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+needs_clang = unittest.skipUnless(which("clang"), "clang not installed")
+
+
+def acpiexec(commands, *tables, options=()):
+    """Evaluate commands on tables, given as AML bytes or ASL text; return the output."""
+    with TemporaryDirectory() as tmp:
+        files = [Path(tmp) / f"t{i}.aml" for i in range(len(tables))]
+        for file, table in zip(files, tables):
+            if isinstance(table, bytes):
+                file.write_bytes(table)
+                continue
+            source = file.with_suffix(".asl")
+            source.write_text(table)
+            run(["iasl", "-p", file.with_suffix(""), source], check=True, capture_output=True)
+        script = ";".join(f"evaluate {c}" for c in commands)
+        return run(["acpiexec", *options, "-b", script, *files], capture_output=True, text=True, cwd=tmp, timeout=40).stdout
+
+
+def changed(old, new):
+    return [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
 
 
 class ACPITests(unittest.TestCase):
@@ -139,6 +155,11 @@ class ACPITests(unittest.TestCase):
         cls.roms = {v: next((stock.ROOT / "bios" / v).glob("E.AS01_*")).read_bytes() for v in stock.VARIANTS}
         cls.fv = build_bios_acpi.unpack(cls.roms["32G"])
         cls.tables = {g: cls.table(cls.fv, g) for g in patch_acpi.GROUPS}
+        if which("clang"):  # acpifix.c compiled for this machine
+            cls.tmp = Path(cls.enterClassContext(TemporaryDirectory()))
+            cls.program = cls.tmp / "t"
+            (cls.tmp / "patches.h").write_text(patch_acpi.header())
+            run(["clang", "-DHOST_TEST", f"-I{cls.tmp}", stock.TOOLS / "acpifix/acpifix.c", "-o", cls.program], check=True)
 
     @staticmethod
     def table(fv, group):
@@ -156,12 +177,11 @@ class ACPITests(unittest.TestCase):
         }
         for group, old in self.tables.items():
             new = patch_acpi.apply(old, group)
-            changed = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
             self.assertEqual((len(new), sum(new) % 256), (len(old), 0))
             if group in expected:
-                self.assertEqual(changed, expected[group])
+                self.assertEqual(changed(old, new), expected[group])
             else:
-                self.assertTrue(set(changed) <= {9, *range(0x75F9, 0x76FF)})
+                self.assertTrue(set(changed(old, new)) <= {9, *range(0x75F9, 0x76FF)})
 
     def test_other_ram_variants_have_the_same_tables(self):
         for variant in ("16G", "64G"):
@@ -181,7 +201,7 @@ class ACPITests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong table"):
             patch_acpi.apply(self.tables["ac"], "button")
 
-    @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+    @needs_acpica
     def test_heartbeat_is_off(self):
         """APMF in acpiexec. Slack mode (Linux without acpi=strict) answers function 4, so amd_pmf repeats it for ever."""
         stock_table = self.tables["heartbeat"]
@@ -191,16 +211,10 @@ class ACPITests(unittest.TestCase):
         def call(table, *options):
             table = bytearray(table.replace(b"OPM4", b"APX4"))  # AmdCpmPmfDxe does this at boot
             table[9] = (table[9] - sum(table)) % 256
-            with TemporaryDirectory() as tmp:
-                tmp = Path(tmp)
-                (tmp / "d.asl").write_text('DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Method (M460, 7) {} '
-                                           'Method (M013, 4) { Return (0) } Method (M011, 4) { Return (0) } }')
-                run(["iasl", "-p", tmp / "d", tmp / "d.asl"], check=True, capture_output=True)
-                (tmp / "p.aml").write_bytes(table)
-                (tmp / "o.aml").write_bytes(oem)
-                script = "evaluate \\_SB.PMF.APMF 4 0;evaluate \\_SB.PMF.APMF 1 0;evaluate \\_SB.DPX4"
-                out = run(["acpiexec", "-di", *options, "-fv", "0x3C", "-b", script, tmp / "d.aml", tmp / "p.aml", tmp / "o.aml"],
-                          capture_output=True, text=True, cwd=tmp, timeout=30).stdout
+            dsdt = ('DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Method (M460, 7) {} '
+                    'Method (M013, 4) { Return (0) } Method (M011, 4) { Return (0) } }')
+            out = acpiexec(["\\_SB.PMF.APMF 4 0", "\\_SB.PMF.APMF 1 0", "\\_SB.DPX4"], dsdt, bytes(table), oem,
+                           options=["-di", *options, "-fv", "0x3C"])
             answered = "No object was returned from evaluation of \\_SB.PMF.APMF" not in out
             data = bytes.fromhex(re.search(r"0000: ((?:[0-9A-F]{2} ){16})", out)[1])
             return answered, data[:11], int.from_bytes(data[11:15], "little"), "00000000D6040001" in out
@@ -212,16 +226,13 @@ class ACPITests(unittest.TestCase):
         self.assertEqual(fixed[2], 0)                                          # interval 0: amd_pmf never starts it
         self.assertEqual(fixed[1], call(stock_table, "-es")[1])                # the other parameters are unchanged
 
-    @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+    @needs_acpica
     def test_backlight_range(self):
         """ATIF function 10h in acpiexec, with the data of table $A80 in AmdCpmOemInitPeim (AGENTS.md 4.9)."""
         data = "19 00 00 00 00 50 32 26 DA 06 19 40 23 4C 2D 66 37 7F 41 99 4B B2 00 00 00"
 
         def answer(table):
-            with TemporaryDirectory() as tmp:
-                tmp = Path(tmp)
-                (tmp / "d.asl").write_text(
-                    'DefinitionBlock ("", "DSDT", 2, "T", "T", 1) {'
+            dsdt = ('DefinitionBlock ("", "DSDT", 2, "T", "T", 1) {'
                     ' External (\\_SB.PCI0.PBC.VGA.ATIF, MethodObj)'
                     ' Name (M133, 1) Name (QBTC, Buffer () { ' + ", ".join("0x" + b for b in data.split()) + ' })'
                     ' Method (M460, 7) {} Method (M043, 3) { Return (0) }'
@@ -229,10 +240,7 @@ class ACPITests(unittest.TestCase):
                     ' Method (M04A, 2) { Return (M049 (Arg0, Arg1) | (M049 (Arg0, Arg1 + 1) << 8)) }'
                     ' Method (TEST) { Return (\\_SB.PCI0.PBC.VGA.ATIF (0x10, Buffer () { 3, 0, 1 })) }'
                     ' Device (\\_SB.PCI0) { Name (_ADR, 0) Device (PBC) { Name (_ADR, 1) Device (VGA) { Name (_ADR, 0) } } } }')
-                run(["iasl", "-p", tmp / "d", tmp / "d.asl"], check=True, capture_output=True)
-                (tmp / "g.aml").write_bytes(table)
-                out = run(["acpiexec", "-b", "evaluate \\TEST", tmp / "d.aml", tmp / "g.aml"],
-                          capture_output=True, text=True, cwd=tmp, timeout=30).stdout
+            out = acpiexec(["\\TEST"], dsdt, table)
             rows = re.findall(r"00[01]0: ((?:[0-9A-F]{2} ){16})", out)
             self.assertGreaterEqual(len(rows), 2, out[-3000:])
             return " ".join("".join(rows[:2]).split()[:30])
@@ -265,67 +273,57 @@ class ACPITests(unittest.TestCase):
         self.assertNotIn("signal", patch_acpi.header())
         new = patch_acpi.apply(self.tables["ac"], "signal")
         self.assertEqual((len(new), sum(new) % 256, new.count(b"UPHK"), new.count(b"ECWT")), (34326, 0, 1, 0))
-        changed = {i for i, (a, b) in enumerate(zip(self.tables["ac"], new)) if a != b}
-        self.assertTrue(changed <= {9, *range(0x8244, 0x827D)})
+        self.assertTrue(set(changed(self.tables["ac"], new)) <= {9, *range(0x8244, 0x827D)})
 
-    @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+    @needs_acpica
     def test_patched_dsdt_sets_the_standby_flag(self):
         """The whole patched DSDT in acpiexec: the flag after each call, and AC state with the EC bit clear."""
         table = self.tables["ac"]
         for group in ("ac", "touch", "signal"):
             table = patch_acpi.apply(table, group)
         ec, calls = "\\_SB.PCI0.SBRG.EC0.", (3, 7, 5, 6, 0, 3, 8, 5, 4, 7, 6, 4)
-        with TemporaryDirectory() as tmp:
-            (Path(tmp) / "d.aml").write_bytes(table)
-            script = ";".join(f"evaluate {ec}UPHK {n};evaluate {ec}UPFL" for n in calls)
-            out = run(["acpiexec", "-b", script + f";evaluate {ec}ADP1._PSR;evaluate {ec}ADP1._STA;evaluate \\_SB.ACAD._STA",
-                       Path(tmp) / "d.aml"], capture_output=True, text=True, cwd=tmp, timeout=40).stdout
+        commands = [c for n in calls for c in (f"{ec}UPHK {n}", f"{ec}UPFL")]
+        out = acpiexec([*commands, f"{ec}ADP1._PSR", f"{ec}ADP1._STA", "\\_SB.ACAD._STA"], table)
         flags = [int(v, 16) for v in re.findall(r"UPFL.*?\[Integer\] = ([0-9A-F]+)", out, re.S)]
         self.assertEqual(flags, [0, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0, 0x5A, 0, 0x5A, 0x5A, 0], out[-3000:])
         self.assertRegex(out, r"(?s)ACAD\._STA.*?\[Integer\] = 0+\b")
 
-    @unittest.skipUnless(which("clang"), "clang not installed")
+    @needs_clang
     def test_c_patcher_matches_python(self):
-        with TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            program = host_test(tmp)
-            for number, (group, table) in enumerate(self.tables.items()):
-                (tmp / "in").write_bytes(table)
-                self.assertEqual(run([program, tmp / "in", tmp / "out", str(number)]).returncode, 0)
-                self.assertEqual((tmp / "out").read_bytes(), patch_acpi.apply(table, group))
-                self.assertEqual(run([program, tmp / "out", tmp / "no", str(number)]).returncode, 1)
-                (tmp / "in").write_bytes(table[:-1] + bytes([table[-1] ^ 1]))
-                self.assertEqual(run([program, tmp / "in", tmp / "no", str(number)]).returncode, 1)
-                self.assertFalse((tmp / "no").exists())
+        tmp, program = self.tmp, self.program
+        for number, (group, table) in enumerate(self.tables.items()):
+            (tmp / "in").write_bytes(table)
+            self.assertEqual(run([program, tmp / "in", tmp / "out", str(number)]).returncode, 0)
+            self.assertEqual((tmp / "out").read_bytes(), patch_acpi.apply(table, group))
+            self.assertEqual(run([program, tmp / "out", tmp / "no", str(number)]).returncode, 1)
+            (tmp / "in").write_bytes(table[:-1] + bytes([table[-1] ^ 1]))
+            self.assertEqual(run([program, tmp / "in", tmp / "no", str(number)]).returncode, 1)
+            self.assertFalse((tmp / "no").exists())
 
-    @unittest.skipUnless(which("clang"), "clang not installed")
+    @needs_clang
     def test_loader_recognizes_the_ec(self):
         """The probe tells the EC images apart and always leaves the flag clear and the fan as it was."""
-        with TemporaryDirectory() as tmp:
-            program = host_test(Path(tmp))
-            states = {}
-            for kind in range(4):  # vendor, modified, silent, other version
-                for flag in (0, 0x5A):
-                    out = run([program, "ec", str(kind), str(flag)], capture_output=True, text=True, check=True, timeout=20).stdout.split()
-                    result = dict(zip(out[::2], map(int, out[1::2])))
-                    if kind < 2:  # the loader does not probe or write to an EC that it does not know
-                        self.assertLessEqual(result["MS"], 11000, (kind, out))
-                        self.assertEqual((result["FLAG"], result["PWM"], result["KEPT"]), (0, 77, 0), (kind, out))
-                    else:
-                        self.assertEqual(result["FLAG"], flag, (kind, out))
-                    states.setdefault(kind, set()).add(result["STATE"])
-            self.assertTrue(all(len(s) == 1 for s in states.values()), states)
-            self.assertNotIn(states[1], [states[0], states[2], states[3]])
+        states = {}
+        for kind in range(4):  # vendor, modified, silent, other version
+            for flag in (0, 0x5A):
+                out = run([self.program, "ec", str(kind), str(flag)], capture_output=True, text=True, check=True, timeout=20).stdout.split()
+                result = dict(zip(out[::2], map(int, out[1::2])))
+                if kind < 2:  # the loader does not probe or write to an EC that it does not know
+                    self.assertLessEqual(result["MS"], 11000, (kind, out))
+                    self.assertEqual((result["FLAG"], result["PWM"], result["KEPT"]), (0, 77, 0), (kind, out))
+                else:
+                    self.assertEqual(result["FLAG"], flag, (kind, out))
+                states.setdefault(kind, set()).add(result["STATE"])
+        self.assertTrue(all(len(s) == 1 for s in states.values()), states)
+        self.assertNotIn(states[1], [states[0], states[2], states[3]])
 
-    @unittest.skipUnless(which("clang"), "clang not installed")
+    @needs_clang
     def test_loader_sha256(self):
-        with TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            program = host_test(tmp)
-            for size in (1, 55, 56, 63, 64, 65, 119, 120, 100003):
-                (tmp / "in").write_bytes(self.roms["32G"][0x1000000:0x1000000 + size])
-                out = run([program, tmp / "in", "-", "sha"], capture_output=True, text=True, check=True).stdout
-                self.assertEqual(out, sha256((tmp / "in").read_bytes()).hexdigest(), size)
+        for size in (1, 55, 56, 63, 64, 65, 119, 120, 100003):
+            data = self.roms["32G"][0x1000000:0x1000000 + size]
+            (self.tmp / "in").write_bytes(data)
+            out = run([self.program, self.tmp / "in", "-", "sha"], capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out, sha256(data).hexdigest(), size)
 
     def test_rom_builder(self):
         rom = self.roms["32G"]
@@ -390,7 +388,7 @@ def run_8051(code, pc, xdata):
     return xdata
 
 
-@unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+@needs_acpica
 class StandbyHookTests(unittest.TestCase):
     """uphk.asl and gp18.asl in acpiexec."""
     EC = "\\_SB.PCI0.SBRG.EC0."
@@ -401,16 +399,11 @@ class StandbyHookTests(unittest.TestCase):
 
     def calls(self, commands):
         """Run commands on DSDT + standby table; return the output."""
-        with TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            (tmp / "dsdt.asl").write_text(
-                'DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Scope (\\_SB) { Device (PCI0) { Name (_ADR, 1) Device (GP18) { Name (_ADR, 0x00080002) } Device (SBRG) { Name (_ADR, 1)'
+        dsdt = ('DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Scope (\\_SB) { Device (PCI0) { Name (_ADR, 1)'
+                ' Device (GP18) { Name (_ADR, 0x00080002) } Device (SBRG) { Name (_ADR, 1)'
                 ' Device (EC0) { Name (_HID, EisaId ("PNP0C09")) } } } } }')
-            for source in (tmp / "dsdt.asl", stock.TOOLS / "acpifix/uphk.asl", stock.TOOLS / "acpifix/gp18.asl"):
-                run(["iasl", "-p", tmp / source.stem, source], check=True, capture_output=True)
-            script = ";".join(f"evaluate {c if c[0] == chr(92) else self.EC + c}" for c in commands)
-            out = run(["acpiexec", "-b", script, tmp / "dsdt.aml", tmp / "uphk.aml", tmp / "gp18.aml"],
-                      capture_output=True, text=True, cwd=tmp, timeout=30).stdout
+        out = acpiexec([c if c[0] == "\\" else self.EC + c for c in commands], dsdt,
+                       *((stock.TOOLS / f"acpifix/{name}.asl").read_text() for name in ("uphk", "gp18")))
         self.assertNotIn("Exception", out.split("evaluate", 1)[-1])
         return out
 
@@ -459,9 +452,8 @@ class SleepFanTests(unittest.TestCase):
         return xdata
 
     def test_only_expected_bytes_change(self):
-        changed = [i for i, (a, b) in enumerate(zip(self.stock, self.mod)) if a != b]
         self.assertEqual(len(self.mod), 0x20000)
-        self.assertTrue(set(changed) <= {0xA2B5, 0xA2B6, 0xA019, 0xA01A, 0xC465, 0xC466, *range(0xFCEE, 0xFCEE + 87 + 8)})
+        self.assertTrue(set(changed(self.stock, self.mod)) <= {0xA2B5, 0xA2B6, 0xA019, 0xA01A, 0xC465, 0xC466, *range(0xFCEE, 0xFCEE + 87 + 8)})
         self.assertEqual(self.mod[0x4D], 0x7F)
 
     def test_low_battery_keeps_the_pwm_setup(self):

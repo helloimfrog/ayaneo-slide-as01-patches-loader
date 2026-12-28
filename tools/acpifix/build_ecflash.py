@@ -19,7 +19,7 @@ OUT = HERE / "out"
 KITS = OUT / "usb/EFI/AS01/ecflash"
 
 SCRIPT = r"""echo -off
-# Started only by the Flash items of Frog's Bootloader for AS01.
+# Started only by the Flash items of Frog's OS Loader.
 {find}
 echo STOP: \EFI\AS01\ecflash\{kit}\{image} was not found. Nothing was written.
 goto end

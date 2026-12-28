@@ -334,7 +334,7 @@ static const u16 *const LOADERS[] = {
     L"shimx64.efi", L"steamcl.efi", L"systemd-bootx64.efi", L"grubx64.efi", L"refind_x64.efi", L"limine_x64.efi", L"limine.efi",
     L"bootx64.efi",
 };
-static const char MARK[] = "AS01-FROGS-BOOTLOADER";  // recognises other copies of this program, older ones too: never change it
+static const char MARK[] = "AS01-FROGS-BOOTLOADER";  // finds other copies of this program: never change it
 static System *sys;
 static int secure_boot;
 
@@ -1305,7 +1305,7 @@ static int menu(const char *message, int *ticks) {  // ticks: 50 ms steps until 
                     y += line;
                 }
                 int is_tool = i >= found_count, n = is_tool ? i - found_count : i + 1;
-                                char label[5] = {' ', ' ', '.', ' ', 0};
+                char label[5] = {' ', ' ', '.', ' ', 0};
                 if (is_tool) label[1] = (char)('A' + n);
                 else { label[1] = (char)('0' + n % 10); if (n > 9) label[0] = (char)('0' + n / 10); }
                 fill(0, y - 2, W, line, i == at ? WHITE : BLACK);
