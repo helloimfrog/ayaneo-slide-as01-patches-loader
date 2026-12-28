@@ -8,7 +8,7 @@ The rules, the labels [V] [I] [U] and the list of sections are in [AGENTS.md](..
 
 Offsets count within each table of the ROM.
 
-**State.** Active in the Linux log of 2026-12-28. Whether it stops the restarts is not known yet.
+**State.** Active in the Linux log of 2026-12-28. The machine was then left on for a long time and did not restart (user report, 2026-12-28). How long, and whether `acpi=strict` was removed for this, was not recorded, so it is not proven yet that this patch stops the restarts.
 
 **Linux restarts by itself without `acpi=strict`.** Many Slide users report this, and say `acpi=strict` fixes it ([ChimeraOS #892](https://github.com/ChimeraOS/chimeraos/issues/892)). The user of this machine reports the same (2026-12-25).
 

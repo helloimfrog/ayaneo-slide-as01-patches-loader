@@ -8,4 +8,4 @@ The rules, the labels [V] [I] [U] and the list of sections are in [AGENTS.md](..
 
 Offsets count within each table of the ROM.
 
-**State.** One press woke the machine (sleepstudy, 2026-12-24), not yet repeated many times.
+**State.** Works on the real machine (user report, 2026-12-28). First seen in sleepstudy on 2026-12-24, when one press woke the machine.

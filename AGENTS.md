@@ -48,10 +48,10 @@ The analysis is static, plus a BIOS dump (32G version) and an EC dump from a rea
 |---|---|---|---|
 | [01-ac-status](patches/01-ac-status/README.md) | Windows loses the battery % while charging | ACPI | works |
 | [02-touch-bluescreen](patches/02-touch-bluescreen/README.md) | blue screen 0x133 at startup | ACPI, loader | ran, needs more boots |
-| [03-power-button](patches/03-power-button/README.md) | the power button does not wake the machine | ACPI | worked once |
+| [03-power-button](patches/03-power-button/README.md) | the power button does not wake the machine | ACPI | works |
 | [04-sleep-fan](patches/04-sleep-fan/README.md) | the fan keeps running in sleep | EC, new ACPI table | works |
 | [05-low-battery-fan](patches/05-low-battery-fan/README.md) | the fan fails after the battery was at 15 % or below | EC | in use, fault never reproduced |
-| [06-linux-heartbeat](patches/06-linux-heartbeat/README.md) | Linux restarts by itself without `acpi=strict` | ACPI | active, effect not known |
+| [06-linux-heartbeat](patches/06-linux-heartbeat/README.md) | Linux restarts by itself without `acpi=strict` | ACPI | active, no restart seen so far |
 | [07-linux-wake-hang](patches/07-linux-wake-hang/README.md) | Linux wakes to a black screen | new ACPI table, loader | works |
 | [08-brightness](patches/08-brightness/README.md) | lowest and highest brightness look the same | ACPI | this version not tried |
 

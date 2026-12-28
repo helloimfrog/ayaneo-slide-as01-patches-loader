@@ -5,7 +5,7 @@ The rules, the labels [V] [I] [U] and the list of sections are in [AGENTS.md](..
 - Brightness: whether the current levels look right in Windows and on Linux, whether level 6 flickers, and how much light the panel gives at each level ([08-brightness](../patches/08-brightness/README.md)).
 - Linux: whether removing `acpi=strict` with group `heartbeat` stops the unexpected restarts ([06-linux-heartbeat](../patches/06-linux-heartbeat/README.md)).
 - 0x133: boot about 10 times through a loader with `touch_pin_off` and Goodix enabled; who writes `18043B00` to pin 32 ([02-touch-bluescreen](../patches/02-touch-bluescreen/README.md)).
-- The loader on the real machine: Secure Boot, item `D` with the F7 menu, which install script put a loader on the internal drive and whether it ran correctly; what wakes the CPU during sleep (section 4.9).
+- The loader on the real machine: item `D` with the F7 menu, which install script put a loader on the internal drive and whether it ran correctly; what wakes the CPU during sleep (section 4.9).
 - PSB fuse state, model and voltage of the SPI chip, exact ID of the EC chip (needs the real machine). The `/S` branch of `ifu` prints a line `SPIDeviceID=` (function `0x2C74`) **[V]**; take a photo of the screen while dumping to get this ID. It is the ID of the flash, and may not lead to the EC chip ID **[I]**.
 - Whether ROM Armor is on.
 - Which BIOS menus really appear on the machine (needs photos of the tabs).
