@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a BIOS image with the ACPI fixes from patch_acpi.py. DO NOT FLASH IT.
 
-  build_bios_acpi.py IN.rom OUT.rom [ac touch button heartbeat signal]   default: all
+  build_bios_acpi.py IN.rom OUT.rom [ac touch button heartbeat backlight signal]   default: all
 
 The change breaks the Aptio capsule signature and the main FV has no backup
 copy. OUT must be inside an as01-dump-*/ directory: it holds the Windows key and
@@ -24,7 +24,7 @@ START, END = 0x10D25F0, 0x12523E4
 HEADER = bytes.fromhex("5d00000001") + (0x5BD010).to_bytes(8, "little")
 DSDT = 0x4927CC, 34326  # offset and size in the decompressed FV
 TABLES = {"ac": DSDT, "touch": DSDT, "button": (0x50BF4C, 3477), "heartbeat": (0x487CBC, 5092),
-          "signal": DSDT}
+          "backlight": (0x559A3C, 10887), "signal": DSDT}
 
 
 def unpack(rom):

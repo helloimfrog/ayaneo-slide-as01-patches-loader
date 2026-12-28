@@ -1045,7 +1045,9 @@ static int keep_port_on(int windows) {
     return error != 0;
 }
 
-static int apply_patches(void) {  // once per power-on; returns the number of skipped fixes
+// Once per power-on; returns the number of skipped fixes. If one system fails to load and the user then picks one of
+// the other kind, that one keeps the brightness curve of the first: usable, only less even.
+static int apply_patches(int windows) {
     static int done;
     u64 key;
     int skipped = 0;
@@ -1059,6 +1061,8 @@ static int apply_patches(void) {  // once per power-on; returns the number of sk
         print("SSDT UPHK: fan off in sleep, "); number(sizeof AML_uphk); print(" bytes"); if (error) { print(": "); print(error); } print("\n");
     } else { INFO(); print("SSDT UPHK: fan off in sleep needs the modified EC, left out\n"); }
     for (int g = COUNT(GROUPS); g-- > 0;) {
+        // The two drivers read the points of the brightness curve differently.
+        if (windows ? same(GROUPS[g].name, "backlight-linux", 16) : same(GROUPS[g].name, "backlight", 10)) continue;
         INFO(); print(GROUPS[g].signature); print(" fix \""); print(GROUPS[g].name); print("\"\n");
         const char *error = patch_live(g);
         if (error) { SKIP(); skipped++; print(error); } else { OK(); print("patched, new checksum"); }
@@ -1360,8 +1364,9 @@ u64 efi_main(Handle self, System *system) {
         show(0, 0, W, LOG_TOP);
         show_machine();
         // First the new table: adding one may rebuild the list of tables.
-        int skipped = keep_port_on(same(os->path, WINDOWS, sizeof WINDOWS));
-        if (skipped + apply_patches()) pause_us(3000000);
+        int windows = same(os->path, WINDOWS, sizeof WINDOWS);
+        int skipped = keep_port_on(windows);
+        if (skipped + apply_patches(windows)) pause_us(3000000);
         if (touch_pin_off()) pause_us(3000000);
         starting = os->name;
         picked = direct < 0 ? os : 0;

@@ -142,7 +142,7 @@ class ACPITests(unittest.TestCase):
 
     @staticmethod
     def table(fv, group):
-        start, size = build_bios_acpi.TABLES[group]
+        start, size = build_bios_acpi.TABLES[group.removesuffix("-linux")]
         return fv[start:start + size]
 
     def test_only_expected_bytes_change(self):
@@ -151,6 +151,8 @@ class ACPITests(unittest.TestCase):
                    0x84EE, 0x84EF, 0x84F0, 0x8537, 0x8538, 0x8539],
             "button": [9, 0x86D],
             "heartbeat": [9, *range(0x85E, 0x866)],
+            "backlight": [9, *range(0x1AC9, 0x1B01)],
+            "backlight-linux": [9, *range(0x1AC9, 0x1AEB), *range(0x1AEC, 0x1B01)],  # 0x1AEB: the same in both
         }
         for group, old in self.tables.items():
             new = patch_acpi.apply(old, group)
@@ -209,6 +211,55 @@ class ACPITests(unittest.TestCase):
         fixed = call(patch_acpi.apply(stock_table, "heartbeat"), "-es")
         self.assertEqual(fixed[2], 0)                                          # interval 0: amd_pmf never starts it
         self.assertEqual(fixed[1], call(stock_table, "-es")[1])                # the other parameters are unchanged
+
+    @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+    def test_backlight_range(self):
+        """ATIF function 10h in acpiexec, with the data of table $A80 in AmdCpmOemInitPeim (AGENTS.md 4.9)."""
+        data = "19 00 00 00 00 50 32 26 DA 06 19 40 23 4C 2D 66 37 7F 41 99 4B B2 00 00 00"
+
+        def answer(table):
+            with TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                (tmp / "d.asl").write_text(
+                    'DefinitionBlock ("", "DSDT", 2, "T", "T", 1) {'
+                    ' External (\\_SB.PCI0.PBC.VGA.ATIF, MethodObj)'
+                    ' Name (M133, 1) Name (QBTC, Buffer () { ' + ", ".join("0x" + b for b in data.split()) + ' })'
+                    ' Method (M460, 7) {} Method (M043, 3) { Return (0) }'
+                    ' Method (M049, 2) { Return (DerefOf (QBTC [Arg1 - 0xD4])) }'
+                    ' Method (M04A, 2) { Return (M049 (Arg0, Arg1) | (M049 (Arg0, Arg1 + 1) << 8)) }'
+                    ' Method (TEST) { Return (\\_SB.PCI0.PBC.VGA.ATIF (0x10, Buffer () { 3, 0, 1 })) }'
+                    ' Device (\\_SB.PCI0) { Name (_ADR, 0) Device (PBC) { Name (_ADR, 1) Device (VGA) { Name (_ADR, 0) } } } }')
+                run(["iasl", "-p", tmp / "d", tmp / "d.asl"], check=True, capture_output=True)
+                (tmp / "g.aml").write_bytes(table)
+                out = run(["acpiexec", "-b", "evaluate \\TEST", tmp / "d.aml", tmp / "g.aml"],
+                          capture_output=True, text=True, cwd=tmp, timeout=30).stdout
+            rows = re.findall(r"00[01]0: ((?:[0-9A-F]{2} ){16})", out)
+            self.assertGreaterEqual(len(rows), 2, out[-3000:])
+            return " ".join("".join(rows[:2]).split()[:30])
+
+        old = self.tables["backlight"]
+        self.assertEqual(answer(old)[:len(data)], data)
+        windows, linux = (bytes.fromhex(answer(patch_acpi.apply(old, g))) for g in ("backlight", "backlight-linux"))
+        # 30 bytes, same default levels, new lowest level, same highest level, 10 curve points
+        self.assertEqual(windows[:10], bytes.fromhex("1E 00 00 00 00 50 32 06 DA 0A"))
+        self.assertEqual(linux[:10], bytes.fromhex("1E 00 00 00 00 50 32 03 DA 0A"))
+        percent, level = [0, *windows[10::2], 100], [6, *windows[11::2], 218]
+        # The rules of validate_ext_backlight_caps() in AMD's power module, which ignores the table otherwise.
+        self.assertEqual((percent, level), (sorted({*percent}), sorted({*level})))
+        self.assertGreaterEqual(linux[-1], 218)  # so that a newer Linux, which has that module, ignores this one
+
+        def linux_level(user):
+            """convert_brightness_from_user() of Linux 7.0, which gets percentage and signal in the other order."""
+            points, b = [*zip(linux[10::2], linux[11::2])], round(255 * user / 100)
+            left, right = max([(0, 0)] + [p for p in points if p[1] <= b]), min(p for p in points if p[1] >= b)
+            percent = left[0] + (right[0] - left[0]) * (b - left[1]) / (right[1] - left[1] or 1)
+            return 3 + 215 / 218 * (3 + round(round(percent) * b / 101) * 215 / 255)
+
+        steps = [linux_level(p) for p in range(0, 101, 10)]
+        for wanted, got in zip([6, *level[1:10], 218], steps):  # both systems get the same light
+            self.assertAlmostEqual(got / wanted, 1, delta=0.06)
+        for a, b in zip(level, level[1:10]):                    # and every step up to 90 % can be seen
+            self.assertGreater(b / a, 1.25)
 
     def test_signal_is_only_for_the_rom(self):
         self.assertNotIn("signal", patch_acpi.header())
@@ -285,10 +336,10 @@ class ACPITests(unittest.TestCase):
         everything, changes = build_bios_acpi.build(rom, list(patch_acpi.ROM_GROUPS))
         self.assertEqual((everything[:start], everything[end:]), (rom[:start], rom[end:]))
         dsdt, gpio = build_bios_acpi.TABLES["ac"][0], build_bios_acpi.TABLES["button"][0]
-        pmf = build_bios_acpi.TABLES["heartbeat"][0]
+        pmf, gfx = build_bios_acpi.TABLES["heartbeat"][0], build_bios_acpi.TABLES["backlight"][0]
         allowed = {dsdt + 9, *(dsdt + i for i in (0x7DFF, *range(0x7FF5, 0x800D), 0x82C6, *range(0x84EE, 0x853A))),
                    *range(dsdt + 0x75F9, dsdt + 0x76FF), *range(dsdt + 0x8244, dsdt + 0x827D), gpio + 9, gpio + 0x86D,
-                   pmf + 9, *range(pmf + 0x85E, pmf + 0x866)}
+                   pmf + 9, *range(pmf + 0x85E, pmf + 0x866), gfx + 9, *range(gfx + 0x1AC9, gfx + 0x1B01)}
         self.assertTrue({at for at, _, _ in changes} <= allowed)
         for variant in ("16G", "64G"):
             with self.assertRaisesRegex(ValueError, "main FV"):
