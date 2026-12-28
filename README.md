@@ -43,7 +43,7 @@ Made for BIOS `20240606` and EC `0.1B.1`. Tested on one 32 GB machine.
 | [05](patches/05-low-battery-fan/README.md) | The fan misbehaves after the battery drops to 15 % or below | Any system | Modded EC | In use, not confirmed |
 | [06](patches/06-linux-heartbeat/README.md) | Linux suddenly restarts by itself | Linux | Loader | No restart seen so far |
 | [07](patches/07-linux-wake-hang/README.md) | Linux wakes to a black screen | Linux | Loader | Works |
-| [08](patches/08-brightness/README.md) | The lowest and highest brightness look almost the same | Windows, Linux | Loader | Not tried yet |
+| [08](patches/08-brightness/README.md) | The lowest and highest brightness look almost the same | Windows, Linux | Loader | Tried on our machine |
 
 > **The fixes apply to every operating system installed on the machine, Windows and Linux alike**, as long as you open it through the loader.
 

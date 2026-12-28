@@ -53,7 +53,7 @@ The analysis is static, plus a BIOS dump (32G version) and an EC dump from a rea
 | [05-low-battery-fan](patches/05-low-battery-fan/README.md) | the fan fails after the battery was at 15 % or below | EC | in use, fault never reproduced |
 | [06-linux-heartbeat](patches/06-linux-heartbeat/README.md) | Linux restarts by itself without `acpi=strict` | ACPI | active, no restart seen so far |
 | [07-linux-wake-hang](patches/07-linux-wake-hang/README.md) | Linux wakes to a black screen | new ACPI table, loader | works |
-| [08-brightness](patches/08-brightness/README.md) | lowest and highest brightness look the same | ACPI | this version not tried |
+| [08-brightness](patches/08-brightness/README.md) | lowest and highest brightness look the same | ACPI | tried |
 
 A folder is `<number>-<name>`. Numbers never change; a new fix takes the next one. It holds a `README.md` (fault, patch, state, evidence) and only the parts it needs:
 

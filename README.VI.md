@@ -43,7 +43,7 @@ Dành cho BIOS `20240606` và EC `0.1B.1`. Đã thử trên một máy bản 32 
 | [05](patches/05-low-battery-fan/README.md) | Quạt chạy sai sau khi pin xuống từ 15 % trở xuống | Mọi hệ điều hành | Modded EC | Đang dùng, chưa kiểm chứng |
 | [06](patches/06-linux-heartbeat/README.md) | Linux tự khởi động lại bất chợt | Linux | Loader | Đến nay chưa thấy bị lại |
 | [07](patches/07-linux-wake-hang/README.md) | Linux thức dậy với màn hình đen | Linux | Loader | Đã hoạt động |
-| [08](patches/08-brightness/README.md) | Độ sáng thấp nhất và cao nhất trông gần như nhau | Windows, Linux | Loader | Chưa thử |
+| [08](patches/08-brightness/README.md) | Độ sáng thấp nhất và cao nhất trông gần như nhau | Windows, Linux | Loader | Đã thử trên máy của chúng tôi |
 
 > **Các sửa chữa này áp dụng cho tất cả hệ điều hành đang cài trong máy, cả Windows lẫn Linux**, miễn là bạn mở chúng qua loader.
 
