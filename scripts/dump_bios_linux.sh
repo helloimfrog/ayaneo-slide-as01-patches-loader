@@ -157,9 +157,9 @@ mode_info() {
     version=$(sudo od -An -tx1 -N3 "$OUT/ecram.bin" | tr -d ' \n')
     echo "EC version bytes: $version"
     if [ "$version" = 001b01 ]; then
-      echo "Same EC version as the vendor file in ec/. This does not prove identical flash."
+      echo "Same EC version as the vendor file in vendor/ec/. This does not prove identical flash."
     else
-      echo "WARN: differs from the vendor file in ec/ (001b01)"
+      echo "WARN: differs from the vendor file in vendor/ec/ (001b01)"
     fi
   else
     rm -f "$OUT/ecram.bin"

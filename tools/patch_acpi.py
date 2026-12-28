@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Same-length AML fixes for the AS01 ACPI tables. Never writes to firmware.
 
-  patch_acpi.py --header     print patches.h for tools/acpifix
+  patch_acpi.py --header     print patches.h for loader/
 
 This file is the only place the patch bytes live.
 """

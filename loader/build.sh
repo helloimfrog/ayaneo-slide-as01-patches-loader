@@ -9,7 +9,7 @@ LLD=${LLD:-$(command -v lld-link || ls "$HOME"/.rustup/toolchains/*/lib/rustlib/
 USB=out/usb
 rm -rf "$USB"
 mkdir -p "$USB/EFI/BOOT" "$USB/EFI/AS01"
-python3 -B ../patch_acpi.py --header > out/patches.h
+python3 -B ../tools/patch_acpi.py --header > out/patches.h
 python3 -B build_ecflash.py
 for t in uphk gp18; do
     iasl -p "out/$t" "$t.asl" > out/iasl.log || { cat out/iasl.log >&2; exit 1; }
@@ -39,6 +39,6 @@ if [ -f "$KEY/db.key" ] && [ -z "${EXTRA:-}" ]; then
     echo "Signed with $KEY"
 fi
 
-cp install_linux.sh install_windows.bat ../linux_sleep.sh "$USB/"
+cp install_linux.sh install_windows.bat ../scripts/linux_sleep.sh "$USB/"
 (cd "$USB" && find EFI -type f | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
 shasum -a 256 "$USB/EFI/BOOT/BOOTX64.EFI"

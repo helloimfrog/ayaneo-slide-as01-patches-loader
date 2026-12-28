@@ -21,7 +21,7 @@ import verify_stock as stock
 class ECAnalysisTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.path = stock.ROOT / "ec/ITE_Eii_00_AS01_A_V02001B.T6.bin"
+        cls.path = stock.ROOT / "vendor/ec/ITE_Eii_00_AS01_A_V02001B.T6.bin"
         cls.data = cls.path.read_bytes()
 
     def test_layout_guards(self):
@@ -88,7 +88,7 @@ class ECAnalysisTests(unittest.TestCase):
 class StockTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.rom = next(stock.ROOT.glob("bios/32G/E.AS01*")).read_bytes()
+        cls.rom = next(stock.ROOT.glob("vendor/bios/32G/E.AS01*")).read_bytes()
 
     def test_hash_mismatch(self):
         with TemporaryDirectory() as temp, patch.object(stock, "ROOT", Path(temp)):
@@ -163,14 +163,14 @@ def unpack(rom):
 class ACPITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.roms = {v: next((stock.ROOT / "bios" / v).glob("E.AS01_*")).read_bytes() for v in stock.VARIANTS}
+        cls.roms = {v: next((stock.ROOT / "vendor/bios" / v).glob("E.AS01_*")).read_bytes() for v in stock.VARIANTS}
         cls.fv = unpack(cls.roms["32G"])
         cls.tables = {g: cls.fv[TABLES[g][0]:sum(TABLES[g])] for g in patch_acpi.GROUPS}
         if which("clang"):  # acpifix.c compiled for this machine
             cls.tmp = Path(cls.enterClassContext(TemporaryDirectory()))
             cls.program = cls.tmp / "t"
             (cls.tmp / "patches.h").write_text(patch_acpi.header())
-            run(["clang", "-DHOST_TEST", f"-I{cls.tmp}", stock.TOOLS / "acpifix/acpifix.c", "-o", cls.program], check=True)
+            run(["clang", "-DHOST_TEST", f"-I{cls.tmp}", stock.ROOT / "loader/acpifix.c", "-o", cls.program], check=True)
 
     def test_only_expected_bytes_change(self):
         expected = {
@@ -378,7 +378,7 @@ class StandbyHookTests(unittest.TestCase):
                 ' Device (GP18) { Name (_ADR, 0x00080002) } Device (SBRG) { Name (_ADR, 1)'
                 ' Device (EC0) { Name (_HID, EisaId ("PNP0C09")) } } } } }')
         out = acpiexec([c if c[0] == "\\" else self.EC + c for c in commands], dsdt,
-                       *((stock.TOOLS / f"acpifix/{name}.asl").read_text() for name in ("uphk", "gp18")))
+                       *((stock.ROOT / f"loader/{name}.asl").read_text() for name in ("uphk", "gp18")))
         self.assertNotIn("Exception", out.split("evaluate", 1)[-1])
         return out
 
@@ -415,7 +415,7 @@ class SleepFanTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.stock = (stock.ROOT / "ec/ITE_Eii_00_AS01_A_V02001B.T6.bin").read_bytes()
+        cls.stock = (stock.ROOT / "vendor/ec/ITE_Eii_00_AS01_A_V02001B.T6.bin").read_bytes()
         cls.mod = build_ec_sleepfan.build(cls.stock)
 
     def fans(self, code, t1, t2=0, flag=0, state=1, manual=0, acpi=0x80, pwm=0x33, speed=0):
@@ -543,7 +543,7 @@ class LinuxSleepScriptTests(unittest.TestCase):
 
     def start(self, *args, boot="b"):
         (self.tmp / "seen").write_text("")
-        return run(["bash", stock.TOOLS / "linux_sleep.sh", *args], capture_output=True, text=True, cwd=self.tmp, timeout=30,
+        return run(["bash", stock.ROOT / "scripts/linux_sleep.sh", *args], capture_output=True, text=True, cwd=self.tmp, timeout=30,
                    stdin=DEVNULL, env={"PATH": f"{self.tmp / 'bin'}:/usr/bin:/bin", "SYS": str(self.tmp),
                                        "LOG": str(self.tmp / "log"), "WAIT": "0", "BOOT": boot})
 
@@ -626,7 +626,7 @@ class LinuxSleepScriptTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    FOLDER = stock.TOOLS / "acpifix"
+    FOLDER = stock.ROOT / "loader"
 
     def test_linux_script(self):
         run(["sh", "-n", self.FOLDER / "install_linux.sh"], check=True)

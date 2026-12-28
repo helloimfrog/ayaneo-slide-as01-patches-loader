@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build an EC image with two fan fixes. Read AGENTS.md sections 5.10 and 8 before flashing.
 
-  build_ec_sleepfan.py ec/ITE_Eii_00_AS01_A_V02001B.T6.bin OUT.bin
+  build_ec_sleepfan.py vendor/ec/ITE_Eii_00_AS01_A_V02001B.T6.bin OUT.bin
 
 1. Fan off in Modern Standby. The host sets EC RAM 0xB0 (XDATA 0x04B0) to 5Ah when the OS
-enters standby and to 0 on exit (tools/acpifix/uphk.asl). While it is set, the EC keeps the
+enters standby and to 0 on exit (loader/uphk.asl). While it is set, the EC keeps the
 main fan PWM (0x1804) at 0. This runs before the vendor routine, so a manual fan mode set by
 software (0x91C8 = A5h) cannot keep the fan on. There is no cool-down wait. The only exception
 is an emergency, for programs that keep running in standby: at HOT degrees the fan runs at full

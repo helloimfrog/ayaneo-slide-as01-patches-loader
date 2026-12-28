@@ -16,7 +16,7 @@ if errorlevel 1 set "WHY=this machine is not an AYANEO AS01" & goto fail
 
 rem AFU sits next to this file, or in the repo layout. It is the same in all RAM packages.
 set "SRC=%~dp0"
-if not exist "%SRC%AFUWINx64.exe" set "SRC=%~dp0..\bios\32G\"
+if not exist "%SRC%AFUWINx64.exe" set "SRC=%~dp0..\vendor\bios\32G\"
 if not exist "%SRC%AFUWINx64.exe" set "WHY=AFUWINx64.exe not found" & goto fail
 if not exist "%SRC%amigendrv64.sys" set "WHY=amigendrv64.sys not found" & goto fail
 

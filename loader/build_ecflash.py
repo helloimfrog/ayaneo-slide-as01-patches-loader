@@ -11,10 +11,10 @@ import shutil
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "tools"))
 import build_ec_sleepfan  # noqa: E402
 
-EC = HERE.parents[1] / "ec"
+EC = HERE.parent / "vendor/ec"
 OUT = HERE / "out"
 KITS = OUT / "usb/EFI/AS01/ecflash"
 

@@ -32,9 +32,9 @@ The analysis is static, plus a BIOS dump (32G version) and an EC dump from a rea
 
 ## 2. File inventory
 
-Source: `bios/` comes from the vendor package `AS01-BIOS-20240606-CN` (folder `AYANEO/`), `ec/` from the package `SLIDE_EC_20240628` (folder `EC/`). The repo keeps only the files needed for analysis and flashing, with names and contents unchanged. The readmes, release notes and `bootia32.efi` (32-bit bootloader) were left out.
+Source: `vendor/bios/` comes from the vendor package `AS01-BIOS-20240606-CN` (folder `AYANEO/`), `vendor/ec/` from the package `SLIDE_EC_20240628` (folder `EC/`). The repo keeps only the files needed for analysis and flashing, with names and contents unchanged. The readmes, release notes and `bootia32.efi` (32-bit bootloader) were left out.
 
-### BIOS: `bios/{16G,32G,64G}/`
+### BIOS: `vendor/bios/{16G,32G,64G}/`
 
 | File | Size | SHA-256 |
 |---|---|---|
@@ -48,14 +48,14 @@ Source: `bios/` comes from the vendor package `AS01-BIOS-20240606-CN` (folder `A
 - Vendor release note (2024-06-10): fixes low performance in some D3D11 games at low power, and a rare screen flicker at low brightness.
 - AGESA: `PhoenixPI-FP8-FP7 1.0.0.1g` **[V]**.
 
-### EC: `ec/`
+### EC: `vendor/ec/`
 
 | File | Size | SHA-256 |
 |---|---|---|
 | `ITE_Eii_00_AS01_A_V02001B.T6.bin` | 131072 B | `c710986f9f89c84d27d386f3b618adbe53659239e55519199f7c3f138f4282cb` |
 | `ifu.efi` (ITE Flash Utility 2.3.1a) | 106336 B | `16c0827384c6b4509799d02d7560b413642e413582591b49fd6f428896b28176` |
 
-- The `ec/` folder keeps the layout of the vendor's USB root: `FEC64.NSH`, `EFI/BOOT/Startup.nsh` and `EFI/BOOT/BootX64.efi`.
+- The `vendor/ec/` folder keeps the layout of the vendor's USB root: `FEC64.NSH`, `EFI/BOOT/Startup.nsh` and `EFI/BOOT/BootX64.efi`.
 - Vendor readme: this EC version adds **bypass power supply** (direct power, not through the battery).
 - EC version read from the code: `0.1B.1`, build `2024-06-27 11:58:43` **[V]**. The dumped machine runs exactly this version (section 5.9), so the EC analysis in section 5 applies to it as is **[V, dump]**.
 
@@ -92,7 +92,7 @@ The flag descriptions are strings in the exe; pairing letters with descriptions 
 
 **Autorun warning [V].** `EFI/BOOT/Startup.nsh` checks `fs0:` to `fs8:` in order. Each time it finds `FEC64.NSH` it sets the variable `test` again, so the last matching drive wins. The script calls `FEC64.NSH` without asking for confirmation. Do not boot this USB kit to reach a shell for checks or backups.
 
-The vendor readme describes a FAT32 USB drive with the contents of `ec/` in its root, AC power connected, then F7 and boot from USB. The vendor mentions trying again if the screen goes black and the machine restarts by itself. Do not apply that blindly to an ACK error, a write error or a modified image.
+The vendor readme describes a FAT32 USB drive with the contents of `vendor/ec/` in its root, AC power connected, then F7 and boot from USB. The vendor mentions trying again if the screen goes black and the machine restarts by itself. Do not apply that blindly to an ACK error, a write error or a modified image.
 
 ```
 mm 66 DD -w 1 -io        (twice)
@@ -116,33 +116,33 @@ Behavior of `ifu.efi`, read from decompiled code:
 
 ### Dumping a real machine
 
-Run these only when the user asks. `dump_bios_windows.bat` ran correctly on a 32G machine **[V, dump]**. `dump_ec.nsh` also read the EC correctly, twice with identical results **[V, dump]**. `dump_bios_linux.sh` has not run on real hardware. Keep dumps outside the repo, or in an `as01-dump-*/` folder at the repo root (gitignored). Do not commit them.
+Run these only when the user asks. `dump_bios_windows.bat` ran correctly on a 32G machine **[V, dump]**. `dump_ec.nsh` also read the EC correctly, twice with identical results **[V, dump]**. `dump_bios_linux.sh` has not run on real hardware. Keep dumps outside the repo, or in `dumps/as01-dump-*/` (gitignored by that name, so keep the prefix). Do not commit them.
 
 | Script | Where it runs | What it does |
 |---|---|---|
-| [dump_bios_windows.bat](tools/dump_bios_windows.bat) | Slide, Windows, administrator | AFU `/O`, reads the BIOS twice. Needs `AFUWINx64.exe` and `amigendrv64.sys` in the same folder, or the repo layout |
-| [dump_bios_linux.sh](tools/dump_bios_linux.sh) `spi [chip]` | another PC with a CH341A | reads the SPI chip twice; both reads must match |
+| [dump_bios_windows.bat](scripts/dump_bios_windows.bat) | Slide, Windows, administrator | AFU `/O`, reads the BIOS twice. Needs `AFUWINx64.exe` and `amigendrv64.sys` in the same folder, or the repo layout |
+| [dump_bios_linux.sh](scripts/dump_bios_linux.sh) `spi [chip]` | another PC with a CH341A | reads the SPI chip twice; both reads must match |
 | `dump_bios_linux.sh info` | Slide, Linux | DMI, ACPI, UEFI variables, 256 bytes of EC RAM. Does not dump the BIOS |
 | `dump_bios_linux.sh compare A B` | any machine | compares two BIOS dumps. Still returns exit code 0 when there is an `OUTSIDE NVRAM` line |
-| [dump_ec.nsh](tools/dump_ec.nsh) | Slide, UEFI Shell | `mm 66 DD` twice like the vendor script, then `ifu /S 128 /j /k`. Reads twice in one run: `ec1.bin`, waits for a key, then `ec2.bin` |
-| [collect_windows.bat](tools/collect_windows.bat) | Slide, Windows, administrator | read-only: sleep information, interrupts during sleep (`interrupts.etl`), `powercfg /energy`, drivers, live ACPI tables, minidumps. Ran correctly on the real machine |
-| [hibernate.bat](tools/hibernate.bat) | Slide, Windows, administrator | enables Hibernate, turns off Fast Startup, then hibernates once as a test. Undo: `powercfg /h off`. Has not run on the real machine |
-| [install_windows.bat](tools/acpifix/install_windows.bat) | Slide, Windows, administrator, run from the `out/usb` folder | signs the loader and installs it on the internal drive (section 4.9). Type `remove` to uninstall. Tested only with simulated Windows commands |
-| [install_linux.sh](tools/acpifix/install_linux.sh) | Slide, Linux, `sudo`, run from the `out/usb` folder | same as above, `remove` uninstalls. Ran correctly on Alpine in QEMU. One of the two install scripts has apparently run on the real machine, because a loader is on its internal drive **[I]**; there is no log of it |
-| [linux_sleep.sh](tools/linux_sleep.sh) | Slide, Linux, `sudo bash`, included in `out/usb` | finds where sleep hangs. Each call runs the next test; after a hang, start Linux and run it again. Steps: 1 drivers only, 2 adds firmware and EC, 3 real sleep with a clock wake, 4 real sleep with a power button wake. The first step that hangs is retried with the PCIe ports kept awake (`ports`), then without S0i3 (`shallow`). A `START` without a `BACK` means a hang. It also records 10 bytes of EC RAM from `0xB0` (read-only). `log` only collects logs. Steps 1 to 4 have run on the real machine; `ports` and `shallow` only against a simulated `/sys` |
+| [dump_ec.nsh](scripts/dump_ec.nsh) | Slide, UEFI Shell | `mm 66 DD` twice like the vendor script, then `ifu /S 128 /j /k`. Reads twice in one run: `ec1.bin`, waits for a key, then `ec2.bin` |
+| [collect_windows.bat](scripts/collect_windows.bat) | Slide, Windows, administrator | read-only: sleep information, interrupts during sleep (`interrupts.etl`), `powercfg /energy`, drivers, live ACPI tables, minidumps. Ran correctly on the real machine |
+| [hibernate.bat](scripts/hibernate.bat) | Slide, Windows, administrator | enables Hibernate, turns off Fast Startup, then hibernates once as a test. Undo: `powercfg /h off`. Has not run on the real machine |
+| [install_windows.bat](loader/install_windows.bat) | Slide, Windows, administrator, run from the `loader/out/usb` folder | signs the loader and installs it on the internal drive (section 4.9). Type `remove` to uninstall. Tested only with simulated Windows commands |
+| [install_linux.sh](loader/install_linux.sh) | Slide, Linux, `sudo`, run from the `loader/out/usb` folder | same as above, `remove` uninstalls. Ran correctly on Alpine in QEMU. One of the two install scripts has apparently run on the real machine, because a loader is on its internal drive **[I]**; there is no log of it |
+| [linux_sleep.sh](scripts/linux_sleep.sh) | Slide, Linux, `sudo bash`, included in `loader/out/usb` | finds where sleep hangs. Each call runs the next test; after a hang, start Linux and run it again. Steps: 1 drivers only, 2 adds firmware and EC, 3 real sleep with a clock wake, 4 real sleep with a power button wake. The first step that hangs is retried with the PCIe ports kept awake (`ports`), then without S0i3 (`shallow`). A `START` without a `BACK` means a hang. It also records 10 bytes of EC RAM from `0xB0` (read-only). `log` only collects logs. Steps 1 to 4 have run on the real machine; `ports` and `shallow` only against a simulated `/sys` |
 | [build_ec_sleepfan.py](tools/build_ec_sleepfan.py) | any machine | builds the EC image that stops the fan during sleep (section 5.10). Flashes nothing |
-| [dump_ec_startup.nsh](tools/dump_ec_startup.nsh) | EC dump USB | calls `dump_ec.nsh` at boot. Copy it as `EFI/BOOT/Startup.nsh` |
+| [dump_ec_startup.nsh](scripts/dump_ec_startup.nsh) | EC dump USB | calls `dump_ec.nsh` at boot. Copy it as `EFI/BOOT/Startup.nsh` |
 
 - `/O` is described as "Save current ROM image to file" in AFU's strings **[V]**. On the real machine it read all 32 MiB, twice with identical results **[V, dump]**.
 - Two AFU reads should differ only in `[0xC1000, 0x121000)` and `[0x19B0000, 0x1A00000)` **[I]**. Two programmer reads with the machine off must be identical.
 - **Compare a dump with the vendor ROM of the same RAM version.** Besides those two regions, `compare` also reports `OUTSIDE NVRAM` for the APCB at `0x525000` and the APOB region `[0x537000, 0x577000)`. The machine writes both itself (section 4.2) **[V, dump]**. A difference anywhere else needs an explanation.
 - Do not use `flashrom -p internal`: its Phoenix support is not verified, and it may probe the EC ports.
-- **EC dump USB** (FAT32): put only `EFI/BOOT/BootX64.efi`, `ifu.efi` and `dump_ec.nsh` on it, plus `EFI/BOOT/Startup.nsh` copied from `tools/dump_ec_startup.nsh` if it should run by itself. Do not copy the vendor's `Startup.nsh`, `FEC64.NSH` or any `.bin` file. The autorun version starts reading after the shell's countdown; press ESC to skip it. Without `Startup.nsh`, type `fs0:` (or the correct USB drive), then `dump_ec`. `BootX64.efi` and `ifu.efi` are not digitally signed **[V]**, so with Secure Boot on this USB will most likely be blocked **[I]**. Save the BitLocker recovery key before changing Secure Boot. Use an **MBR partition table with a single FAT32 partition**: a USB of this kind has booted and dumped. A GPT USB formatted by macOS (with an empty EFI partition first) did not appear in the boot menu; the cause is **[U]**, possibly GPT or Secure Boot. On macOS: `diskutil eraseDisk FAT32 ECDUMP MBR diskN`, which erases the whole drive.
+- **EC dump USB** (FAT32): put only `EFI/BOOT/BootX64.efi`, `ifu.efi` and `dump_ec.nsh` on it, plus `EFI/BOOT/Startup.nsh` copied from `scripts/dump_ec_startup.nsh` if it should run by itself. Do not copy the vendor's `Startup.nsh`, `FEC64.NSH` or any `.bin` file. The autorun version starts reading after the shell's countdown; press ESC to skip it. Without `Startup.nsh`, type `fs0:` (or the correct USB drive), then `dump_ec`. `BootX64.efi` and `ifu.efi` are not digitally signed **[V]**, so with Secure Boot on this USB will most likely be blocked **[I]**. Save the BitLocker recovery key before changing Secure Boot. Use an **MBR partition table with a single FAT32 partition**: a USB of this kind has booted and dumped. A GPT USB formatted by macOS (with an empty EFI partition first) did not appear in the boot menu; the cause is **[U]**, possibly GPT or Secure Boot. On macOS: `diskutil eraseDisk FAT32 ECDUMP MBR diskN`, which erases the whole drive.
 - Dump the BIOS before the EC. While it is being read, the EC turns interrupts off and stops its main loop (`0x0661`, `0x801B`) **[V]**, so fan and charging control are not updated. The wait loops in `ifu` have no timeout **[V]**. If it hangs, hold the power button; the flash contents are most likely intact **[I]**. If you see "EC ACK Fail", discard the result and do not retry.
 - An EC dump passes when it is exactly 131072 bytes, both reads have the same SHA-256, and, for EC `00 1B 01`, the command below prints nothing. The command skips `0x4D` and `0x1B000–0x1FFFF` (section 5.8). Many printed lines mean a different version or a read of the wrong region. Section 5.9 has the real machine's result.
 
 ```sh
-cmp -l ec/ITE_Eii_00_AS01_A_V02001B.T6.bin ec1.bin |
+cmp -l vendor/ec/ITE_Eii_00_AS01_A_V02001B.T6.bin ec1.bin |
   awk '{o=$1-1; if (o!=77 && o<110592) printf "DIFF %05X\n", o}'
 ```
 
@@ -354,7 +354,7 @@ Sequence of events:
 - **Realtek is not allowed to idle by itself [V, dump].** Both times in its `PowerSettings` (driver `6.0.9568.1`) are 0; according to Microsoft, the device then never idles by itself. Writing `ConservationIdleTime` and `PerformanceIdleTime` in the registry does not last: both go back to 0 after `pnputil /restart-device` **[V, photo of the real machine]**. Microsoft's generic `hdaudio.inf` sets 30 seconds on battery and gave 3.7 s of deep sleep in 207 s without disabling any controller, but Windows reinstalls Realtek at once (user report). After `AZAL` was disabled and enabled, the codec came back as `SUBSYS_10EC0269` instead of `02F3F300`, with the generic driver; a restart should bring Realtek back **[I]**.
 - `ACPI\AMDI0009` (PEP) needs AMD's MicroPEP driver (`amdmicropep.inf`, chipset package 8.11.26.148, installed on 2026-12-24). With the generic `machine.inf`, `HwDripsResidencyInUs` is 2^64−1, meaning Windows has no measurement **[V, dump]**.
 - **Windows did not freeze apps during sleep because `dam` (Desktop Activity Moderator) was disabled [V, dump].** The Windows 11 default is System. According to Microsoft, it suspends all desktop apps in Modern Standby; without it, games keep running **[I]**. Who disabled it: **[U]**. Fixed on the user's machine with `sc config dam start= system` (administrator) and a restart; undo with `sc config dam start= disabled`. With `dam` enabled and FurMark running, apps were frozen for 156 of 161 s of sleep **[V, photo of the real machine, 2026-12-25]**, on AC power too (user report).
-- **All deep sleep measurements above were made with `dam` disabled**, so it may have contributed to the unexplained wakes **[I]**. Measure again with `dam` enabled before looking further at `AZAL`: disable the controller in Device Manager, then run [collect_windows.bat](tools/collect_windows.bat).
+- **All deep sleep measurements above were made with `dam` disabled**, so it may have contributed to the unexplained wakes **[I]**. Measure again with `dam` enabled before looking further at `AZAL`: disable the controller in Device Manager, then run [collect_windows.bat](scripts/collect_windows.bat).
 - **How long to measure [V, dump].** sleepstudy only names blocking devices for sessions longer than 10 minutes (present at 619 s, absent at 580 s), so sleep for at least 15 minutes. The battery only reports in steps of about 439 mWh, so a W figure needs at least 20 minutes.
 - **To test sleep under heavy load, boot Windows directly with F7**, not through the loader: without `UPHK` the EC keeps its original fan curve.
 - **ACPI does not tell the EC about sleep [V].** `UPEP` calls `EC0.UPHK`, but no table defines that method. The EC leaves `0x00B0 = 1` at `0xC99A` when bit 1 of register `0x1604` is 0 (bit 6 of `0x1609` is checked too), apparently `SLP_S3#` and `SLP_S5#` **[I]**. Whether that pin goes low in S0i3 on this board: **[U]**, apparently not (section 5.2).
@@ -377,7 +377,7 @@ Sequence of events:
 - **Reading the counters:** `sudo modprobe ec_sys; sudo od -An -tu1 -j176 -N10 /sys/kernel/debug/ec/ec0/io`. Order: flag, screen off, standby, low power, wake, temperature at wake, flag at wake, highest temperature, seconds, `0xB9`. They survive a hang, holding the power button, and a restart. The seconds field is wrong on Linux: `Timer` uses jiffies, which do not run during sleep **[V, code read]**.
 - **The SMU firmware in this BIOS is 76.18.0** (bytes `00 12 4C 04` at `0x154160` and `0x5E3160`, the same in the three ROMs and the real machine's dump) **[V]**. AMD's [amd-debug-tools](https://pypi.org/project/amd-debug-tools/) warns "Platform may hang resuming" for Phoenix (`0x19`, model `0x74`/`0x78`) with SMU 76.18.0 to 76.60.0, and recommends newer firmware or `pcie_port_pm=off` **[V, tool code read]**. This machine is model `0x74` **[V, log]**. The SMU is in the signed PSP region and cannot be replaced by us. No BIOS newer than 20240606 was found (2026-12-28).
 - **Keeping every port in D0 fixed it [V, real machine].** With `d3cold_allowed` = 0 for every device behind a PCIe port, `rtcwake -m freeze -s 30` slept and woke 3 times out of 3, almost all of it in S0i3. The user typed the commands by hand, not through the script.
-- **The fix in the loader: keep only `GP18` in D0.** `rtcwake -m freeze -s 30` slept and woke 3 times out of 3 (`last_hw_sleep` = 30090789, 24564178, 30103240 µs), and a later sleep of more than 5 minutes also woke (391941466 µs), with the fan off during sleep **[V, real machine, user report]**. The SSD's `d3cold_allowed` was 1, so the SSD (MAXIO MAP1602, `1e4b:1602`) may still lose power. The table [gp18.asl](tools/acpifix/gp18.asl) adds three objects to `\_SB.PCI0.GP18` (`00:08.2`, above `1022:1502`):
+- **The fix in the loader: keep only `GP18` in D0.** `rtcwake -m freeze -s 30` slept and woke 3 times out of 3 (`last_hw_sleep` = 30090789, 24564178, 30103240 µs), and a later sleep of more than 5 minutes also woke (391941466 µs), with the fan off during sleep **[V, real machine, user report]**. The SSD's `d3cold_allowed` was 1, so the SSD (MAXIO MAP1602, `1e4b:1602`) may still lose power. The table [gp18.asl](loader/gp18.asl) adds three objects to `\_SB.PCI0.GP18` (`00:08.2`, above `1022:1502`):
   - Why this port: the kernel has `quirk_tuxeo_rp_d3` (`arch/x86/pci/fixup.c`), which keeps exactly the port above `1022:1502` in D0 to avoid a hang when waking from s2idle, on a TUXEDO laptop with "a specific old BIOS". In the [patch's mail thread](https://lkml.iu.edu/hypermail/linux/kernel/2412.1/03629.html), that machine's chip is family 19h model 74h, the same kind as the Slide. The quirk only matches that TUXEDO machine, so it does not run here. Port `00:08.3` already has another quirk (`disabling D3cold for suspend` in the log).
   - `_S0W` = 0 is the deepest sleep level allowed. Linux only considers it when the port has `_PS0` and a valid `_PRW` **[V, code read]**. `_PRW` = `{8, 4}`, the same as `GPP1`, so no extra GPE is enabled. Do not use GPE `0x10`: Linux would stop enabling the BIOS's `_E10` by itself **[V, code read]**.
   - Checked: no new errors in `acpiexec` with the machine's 27 real tables **[V]**. On Linux 7.3.9 in QEMU, an ordinary device with the same three objects sleeps in `D0` instead of `D3hot`, and without `_PRW` in `D3hot` again **[V, QEMU]**.
@@ -406,13 +406,13 @@ Sequence of events:
 - `LCD._BCL` in the DSDT lists only 10 to 80 %, but the sleepstudy reports show time spent at 0–4 % **[V, dump]**, so Windows apparently does not use ACPI `_BCM` **[I]**, and `_BCL` was not changed.
 - Check on Linux: `cat /sys/class/backlight/amdgpu_bl1/max_brightness` should be 55255 with the patch and 46260 without. These numbers are calculated.
 
-**Loader** [acpifix](tools/acpifix/acpifix.c), shown on screen as "Frog's OS Loader For AS01". It patches the live ACPI tables in RAM and then opens the chosen operating system, so the patches apply to every system opened through it. If a group does not match, it skips that group and still opens the operating system. It writes no files and no SPI. Only items `D` and `E`, opening a system whose signature was refused, and choosing a different system from last time write UEFI variables. Earlier versions have opened Windows and Ubuntu from USB on the real machine.
+**Loader** [acpifix](loader/acpifix.c), shown on screen as "Frog's OS Loader For AS01". It patches the live ACPI tables in RAM and then opens the chosen operating system, so the patches apply to every system opened through it. If a group does not match, it skips that group and still opens the operating system. It writes no files and no SPI. Only items `D` and `E`, opening a system whose signature was refused, and choosing a different system from last time write UEFI variables. Earlier versions have opened Windows and Ubuntu from USB on the real machine.
 
-- **Build:** `tools/acpifix/build.sh` creates `out/usb`. Copy everything in it to the root of a FAT32 (MBR) USB drive, or run an install script from there. `font.bin` is made by [make_font.py](tools/acpifix/make_font.py) from Ubuntu's `unicode.pf2`, the font Ubuntu's GRUB uses: GNU Unifont 8×16, which the Ubuntu package lists as GPL-2+ **[V]**. Memtest86+ is downloaded and its hash is checked. `EXTRA=-DEC_MODEL` builds a version with a fake EC for virtual machines: do not put it on a real machine.
+- **Build:** `loader/build.sh` creates `loader/out/usb`. Copy everything in it to the root of a FAT32 (MBR) USB drive, or run an install script from there. `font.bin` is made by [make_font.py](loader/make_font.py) from Ubuntu's `unicode.pf2`, the font Ubuntu's GRUB uses: GNU Unifont 8×16, which the Ubuntu package lists as GPL-2+ **[V]**. Memtest86+ is downloaded and its hash is checked. `EXTRA=-DEC_MODEL` builds a version with a fake EC for virtual machines: do not put it on a real machine.
 - **Menu:** a list of operating systems, `Tab` moves down to Tools: `A` Memtest, `B` flash the stock EC, `C` flash the modified EC, `D` fix signature errors, `E` restart into Setup (the standard `OsIndications` variable; the ROM contains this string **[V]**). `R` rescans all drives. The menu highlights the system chosen last time and **opens it by itself after 5 seconds** (`TIMEOUT`; user request, 2026-12-28). Any key stops the countdown, and it runs only once per start of the loader. If no system was chosen yet, or its drive is missing, the menu waits for the user. If the system does not load, the loader shows the error and does not try again by itself. A tool never starts by itself. Opening waits for the EC check to finish, so it can take a few seconds longer. These cases were tested in QEMU **[V, QEMU]**, not on the real machine.
 - **Remembering the chosen system:** the variable `FrogLastSystem` (NV and BS) stores the partition and the file path, not an index. It is written only when the user picks a system in the menu, that system loads, and it differs from last time. Choosing a tool or booting from F7 writes nothing. If that system's drive is missing, the first entry is highlighted and the choice is still remembered **[V, QEMU]**. It works on the real machine (user report, 2026-12-28).
 - **Finding operating systems:** `bootmgfw.efi` and the boot loaders in the `LOADERS` list, in every `\EFI` folder on every drive, including the drive that holds the loader. The displayed name comes from the folder name; `\EFI\AS01\names.txt` renames it with a line `folder=Name`. `\EFI\BOOT\BOOTX64.EFI` is listed too, unless its content is identical to a system already found on that drive or it is the loader itself. Limine may be there.
-- **Patching:** always applies `ac`, `touch`, `button`, `heartbeat` and one of the two `backlight` tables. Adds the `UPHK` table ([uphk.asl](tools/acpifix/uphk.asl)) only when it recognizes the modified EC. That table only writes the EC RAM flag `0xB0` and counters (section 5.10). When it opens a system other than Windows it adds the `GP18D0` table ([gp18.asl](tools/acpifix/gp18.asl)), whatever the EC. The loader recognizes Windows by the path `bootmgfw.efi`.
+- **Patching:** always applies `ac`, `touch`, `button`, `heartbeat` and one of the two `backlight` tables. Adds the `UPHK` table ([uphk.asl](loader/uphk.asl)) only when it recognizes the modified EC. That table only writes the EC RAM flag `0xB0` and counters (section 5.10). When it opens a system other than Windows it adds the `GP18D0` table ([gp18.asl](loader/gp18.asl)), whatever the EC. The loader recognizes Windows by the path `bootmgfw.efi`.
 - **Recognizing the EC:** both images report `0.1B.1`. The loader sets the flag `0xB0` = `5Ah`, waits up to 10 seconds for `0xB9` to become nonzero, then clears the flag. Only modified EC versions 5 and 6 write this byte. The fan stops for about 1 second during this **[I]**. EC versions 1 to 4 show as "Original EC".
 - **Linux and `UPHK`:** according to `drivers/acpi/x86/s2idle.c`, Linux calls `_DSM` with revision 0. The DSDT returns mask `03h` for AMD's UUID, so only Microsoft's UUID is used: sleep is 3, 7, 5; wake is 6, 8, 4 **[V, code read]**. `acpiexec` gives the right result **[V]**.
 - **Screen:** `ScreenRotation` removes the rotation when leaving Setup (AMITSE's BeforeBoot event, GUID `3677770F-EFB2-43B2-B8AE-B302E9604882`) **[V, code read]**. Boot programs see the portrait 1080×1920 panel, so the loader rotates by itself according to `ScreenRotationPolicy` and draws its own text, each font dot as 2×2 pixels (`SCALE` in `acpifix.c`). This font has only been seen in QEMU **[V, QEMU]**. The rotation direction is correct on the real machine **[V, photo of the real machine]**.
@@ -429,7 +429,7 @@ Sequence of events:
 
 **Modified ROM: abandoned.** AFU refuses it (section 4.3), the main FV has no backup copy, and the loader is needed anyway to turn off the pin 32 interrupt, to choose tables per system and to flash the EC. The builder `build_bios_acpi.py`, its patch group `signal` (the method `UPHK` in the DSDT) and the AFU scripts were removed on 2026-12-28; commit `8425248` still has them.
 
-- **Do not flash the two images in `as01-dump-acpi/`.** `bios-4fix-DO-NOT-FLASH.rom` is `e5dada4d…`, the image that AFU refused. It comes from a dump taken before Modern Standby was enabled (`AMD_PBS_SETUP[0x38]` = 0) **[V, dump]**, so writing all of it would lose the sleep setting and return the fTPM to an old state.
+- **Do not flash the two images in `dumps/as01-dump-acpi/`.** `bios-4fix-DO-NOT-FLASH.rom` is `e5dada4d…`, the image that AFU refused. It comes from a dump taken before Modern Standby was enabled (`AMD_PBS_SETUP[0x38]` = 0) **[V, dump]**, so writing all of it would lose the sleep setting and return the fTPM to an old state.
 - The loader does not add `UPHK` when the DSDT already has it **[V, QEMU]**.
 - **Does the BIOS check this region itself?** No SHA-1/256/384/512 of the main FV, the compressed file or nearby ranges was found in the ROM or in 1853 decompressed parts **[V]**. The BIOS entry of type `62h` points to `0x1A02000` and `0x1D02000` and does not include the main FV **[V]**. A dump has an invalid capsule signature and the machine still boots (section 4.3). So the image would apparently boot **[I]**. The TCG modules in PEI refer to the size of the main FV, so the TPM measurements will change and BitLocker may ask for its key **[I]**.
 
@@ -677,16 +677,16 @@ Run these from the project folder in one shell. Stop if any step fails. The two 
 
 ```sh
 python3 tools/verify_stock.py
-EC=ec/ITE_Eii_00_AS01_A_V02001B.T6.bin
+EC=vendor/ec/ITE_Eii_00_AS01_A_V02001B.T6.bin
 python3 tools/ec8051.py "$EC" check
 python3 tools/ec8051.py "$EC" func A5D4
 python3 tools/ec8051.py "$EC" xref 91D1
 python3 tools/ec8051.py "$EC" calls A5D4
 WORK=$(mktemp -d /tmp/as01.XXXXXXXX)
 python3 tools/ec8051.py "$EC" split "$WORK/ec"
-cp ec/ifu.efi "$WORK/ifu.efi"
+cp vendor/ec/ifu.efi "$WORK/ifu.efi"
 for ram in 16G 32G 64G; do
-  cp bios/"$ram"/E.AS01* "$WORK/$ram.rom"
+  cp vendor/bios/"$ram"/E.AS01* "$WORK/$ram.rom"
 done
 ```
 
