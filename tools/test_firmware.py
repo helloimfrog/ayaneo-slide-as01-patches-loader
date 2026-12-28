@@ -233,7 +233,7 @@ class ACPITests(unittest.TestCase):
 
     @needs_acpica
     def test_backlight_range(self):
-        """ATIF function 10h in acpiexec, with the data of table $A80 in AmdCpmOemInitPeim (AGENTS.md 4.9)."""
+        """ATIF function 10h in acpiexec, with the data of table $A80 in AmdCpmOemInitPeim (patches/08-brightness)."""
         data = "19 00 00 00 00 50 32 26 DA 06 19 40 23 4C 2D 66 37 7F 41 99 4B B2 00 00 00"
 
         def answer(table):

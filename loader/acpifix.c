@@ -340,7 +340,7 @@ static int secure_boot;
 
 // ---- Screen. Everything is drawn on a landscape canvas and turned while it is copied. The Slide panel is
 // 1080x1920, and its BIOS turns the picture only inside its own menus: the ScreenRotation module takes its
-// GOP hooks away just before a boot application starts (AGENTS.md 4.9).
+// GOP hooks away just before a boot application starts (docs/4.9-loader.md).
 enum { BLACK = 0, WHITE = 0xFFFFFF };  // black and white only; the highlight is black on white
 #define SCALE 2  // text size: screen pixels per dot of the 8x16 font
 enum { CELL_W = 8 * SCALE, CELL_H = 16 * SCALE };
@@ -1036,7 +1036,7 @@ static int apply_patches(int windows) {
     list_tables();
     // The new table first: adding it may rebuild the XSDT, so patch what is listed afterwards.
     if (ec_state == EC_MODDED) {
-        // A BIOS image with these fixes built in has this method in its DSDT (AGENTS.md 4.9). Never define it twice.
+        // A BIOS image with these fixes built in has this method in its DSDT (docs/4.9-loader.md). Never define it twice.
         const char *error = in_dsdt("UPHK") ? "already in this BIOS" : add_table(AML_uphk, sizeof AML_uphk, &key);
         if (error) { SKIP(); skipped++; } else OK();
         print("SSDT UPHK: fan off in sleep, "); number(sizeof AML_uphk); print(" bytes"); if (error) { print(": "); print(error); } print("\n");

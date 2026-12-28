@@ -28,7 +28,7 @@ MEMTEST=out/mt86plus_9.20.binaries.zip
 echo "343618e528bc8960c29a99eed86a35b78f39f39cf15ca21395e4876b26e5b3e3  $MEMTEST" | shasum -a 256 -c - >/dev/null
 unzip -p "$MEMTEST" mt86p_920_x86_64_unsigned > "$USB/EFI/AS01/memtest.efi"
 
-# With a key on this computer: sign the two programs, and add the certificate for the BIOS (AGENTS.md 4.9).
+# With a key on this computer: sign the two programs, and add the certificate for the BIOS (docs/4.9-loader.md).
 # Never sign the EC flash tools: a trusted shell starts any file. A test build (EXTRA) stays unsigned too.
 KEY=${KEY:-$HOME/.config/frogs-os-loader}
 if [ -f "$KEY/db.key" ] && [ -z "${EXTRA:-}" ]; then
