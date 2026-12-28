@@ -131,6 +131,7 @@ Chỉ chạy khi người dùng yêu cầu. `dump_bios_windows.bat` đã chạy 
 | [hibernate.bat](tools/hibernate.bat) | Slide, Windows, quyền admin | bật Hibernate, tắt Fast Startup, rồi ngủ đông một lần để thử. Hoàn tác: `powercfg /h off`. Chưa chạy trên máy thật |
 | [install_windows.bat](tools/acpifix/install_windows.bat) | Slide, Windows, quyền admin, chạy từ thư mục `out/usb` | ký và cài loader vào ổ trong (mục 4.9). Gõ `remove` để gỡ. Chỉ mới chạy với lệnh Windows giả lập |
 | [install_linux.sh](tools/acpifix/install_linux.sh) | Slide, Linux, `sudo`, chạy từ thư mục `out/usb` | như trên. `remove` để gỡ. Đã chạy đúng trên Alpine trong QEMU, chưa chạy trên máy thật |
+| [linux_sleep.sh](tools/linux_sleep.sh) | Slide, Linux, `sudo bash`, có sẵn trong `out/usb` | tìm chỗ treo khi ngủ. Mỗi lần gọi tự chạy phép thử tiếp theo; treo thì mở lại Linux và gọi lại đúng lệnh đó. Thứ tự: 1 chỉ driver, 2 thêm firmware và EC, 3 ngủ thật rồi thức bằng đồng hồ, 4 ngủ thật rồi thức bằng nút nguồn. Bước đầu tiên bị treo được thử lại với cổng PCIe không ngủ (`ports`), nếu vẫn treo thì không vào S0i3 (`shallow`); mỗi loại 3 lần, rồi 1 lần thức bằng nút nguồn. Mỗi lần gọi và sau mỗi lần thức, script ghi 10 byte EC RAM từ `0xB0` bằng `ec_sys` (chỉ đọc). Có `START` mà không có `BACK` là treo. `log` chỉ gom log. Các bước 1 đến 4 đã chạy trên máy thật; `ports`, `shallow` mới chạy với `/sys` giả lập |
 | [build_ec_sleepfan.py](tools/build_ec_sleepfan.py) | máy bất kỳ | dựng ảnh EC tắt quạt khi ngủ (mục 5.10). Không flash gì |
 | [dump_ec_startup.nsh](tools/dump_ec_startup.nsh) | USB dump EC | tự gọi `dump_ec.nsh` khi boot. Copy thành `EFI/BOOT/Startup.nsh` |
 | [afu_verify.bat](tools/afu_verify.bat) | Slide, Windows, quyền admin | `AFUWINx64 bios-mod.rom /D`: AFU kiểm file, **không ghi**. Bản cũ (cùng lệnh `/D`) đã chạy trên máy thật 25/12/2026, ảnh mod đạt mọi mục |
@@ -333,6 +334,7 @@ Byte vá nằm ở [patch_acpi.py](tools/patch_acpi.py), nguồn duy nhất cho 
 | `ac` | `\_SB.ACAD._PSR` rỗng nhưng thiết bị vẫn bật; `EC0.ADP1` có `_PSR` đúng thì `_STA` trả 0 **[V]**. Windows mất % pin khi cắm sạc, phải disable Microsoft AC Adapter | DSDT `0x7DFF`: `0F`→`00`. `0x82C6`: `_STA`→`XSTA`. Bốn `Notify` tại `0x7FF5`, `0x800A`, `0x84EE`, `0x8537`: `ACAD`→`ADP1`. Giữ tên `ACAD` vì `_WAK` ghi `ACAD.ACDC` |
 | `touch` | `I2CA.TCS1.INTI` ghi `0x10041A00` vào thanh ghi GPIO `0x20`, tự bật hai bit ngắt `0x1800` của driver GPIO **[V]** | DSDT `[0x75F9, 0x76FF)`: `INTI`/`INTO` giữ nguyên hai bit đó. Lấy chỗ từ `ASEL`, method không có nơi gọi |
 | `button` | `GPIO._EVT(0)` chỉ báo `PWRB` khi EC RAM `0xCC` bit 0 bằng 1, nhưng không thấy mã EC nào tham chiếu `0x04CC` **[V]** | SSDT `CPMGPIO0` `0x86D`: `7B`→`7D`. Chỉ vá khi FADT flags có cả bit 4 và bit 21, để tránh bấm đúp ở chế độ S3 |
+| `heartbeat` | `PMF.PMF1` báo chu kỳ heartbeat 60 giây, nhưng `APMF` hàm 4 không trả giá trị. Linux gọi nó mãi nếu thiếu `acpi=strict` (xem dưới) | SSDT `CPMPMF` `0x85D`, 9 byte: `M492 = M493` thành `M492 = Zero` và ba `Noop` |
 
 **Màn hình xanh 0x133 lúc khởi động [V, dump trên một máy].** Năm minidump (15/12 hai lần, 23/12, 24/12 19:20, 25/12 15:27) cùng tham số 1 = 1, chết 124–126 giây sau khi bật, cùng bản `amdgpio2.sys` `2.2.0.137` và `msgpioclx.sys`. Disable thiết bị `GDIX1002` thì hết lỗi.
 
@@ -373,6 +375,48 @@ Chuỗi sự kiện:
 - **Thử ngủ khi có tải nặng thì boot thẳng Windows bằng F7**, không qua loader: không có `UPHK` nên EC giữ đường cong quạt gốc.
 - Bảng `CPMMSLPI` được nạp, `MSLPIDIS` không được nạp **[V, dump]**.
 
+**Linux tự khởi động lại khi thiếu `acpi=strict`.** Nhiều người dùng Slide báo lỗi này, và báo `acpi=strict` là hết ([ChimeraOS #892](https://github.com/ChimeraOS/chimeraos/issues/892)). Người dùng của máy này cũng báo vậy (25/12/2026).
+
+- `acpi=strict` chỉ tắt chế độ slack của ACPICA và đổi vài kiểm tra trong `pci_link.c` **[V, đọc mã kernel 7.4]**. Ở chế độ slack, method không có `Return` vẫn trả 0 hoặc giá trị cuối.
+- Đã soát 28 bảng của máy, chỉ thấy hai khác biệt có tác dụng khi Linux đang chạy:
+  1. `ACAD._PSR` rỗng: slack báo luôn không cắm sạc, strict thì driver không nạp. Nhóm `ac` đã sửa.
+  2. **Heartbeat của AMD PMF.** Bảng `$AE0` trong `AmdCpmPmfBoardPeim` (TE `0x18B0`) có mặt nạ hàm `0x42C3` và chu kỳ `3Ch` = 60 giây **[V]**. Mặt nạ này không có hàm 4, nhưng `amd_pmf` chỉ xét chu kỳ khác 0. Mỗi lần gọi, `APX4` ghi `D6040000h + n` ra cổng `0x80`. Slack: driver nhận được giá trị nên hẹn lần sau, mãi mãi. Strict: không có giá trị nên dừng sau lần đầu **[V, `acpiexec` với bảng của máy, và đọc mã driver]**.
+- **Chưa chứng minh heartbeat làm máy khởi động lại [I].** Không thấy mã EC hay bẫy SMM nào phản ứng với cổng `0x80`; bẫy duy nhất đã đọc là `0x2EB`. Mã `0x00080800` mà cộng đồng ghi được cũng xuất hiện khi khởi động lại bình thường, nên không nói lên nguyên nhân.
+- Nhóm `heartbeat` đặt chu kỳ bằng 0, nên driver không gửi heartbeat. Mọi hàm `APX*` chỉ ghi mã debug ra cổng `0x80` **[V]**, nên không mất chức năng nào. Bảng của máy đã được loader vá đúng trong QEMU **[V, QEMU]**. Chưa chạy trên máy thật; driver PMF của Windows với chu kỳ 0: **[U]**.
+- Cách thử: boot Ubuntu bằng loader mới, bỏ `acpi=strict`, dùng vài giờ. Nếu vẫn bị, thêm `modprobe.blacklist=amd_pmf`: hết lỗi thì còn thứ khác trong driver này, không hết thì heartbeat không phải nguyên nhân.
+
+**Linux thức dậy màn đen, quạt vẫn quay (người dùng báo, 25/12/2026). Đã sửa trong loader: giữ cổng PCIe `GP18` ở D0 [V, máy thật, 28/12/2026]. Nguyên nhân gốc có vẻ là lỗi firmware SMU [I].**
+
+Log ngày 28/12/2026 (Ubuntu, kernel `7.0.0-56`, `acpi=strict`, có bảng `UPHK`) **[V, log máy thật]**:
+
+- Bước 1 (chỉ driver) đạt 4 lần. Bước 4 (ngủ thật, thức bằng nút nguồn) có `START`, không có `BACK`. Bước 2 và 3 người dùng chưa chạy.
+- Script ghi `BACK` và `sync` ngay khi kernel thức xong. Vì vậy kernel chưa thức xong, hoặc SSD không ghi được nữa. Không phải chỉ mất hình. Điều này cũng loại giả thuyết nhóm `button` làm Ubuntu cho ngủ lần hai.
+- SSD là MAXIO MAP1602 (`1e4b:1602`). Bảng `NVME` có `StorageD3Enable` và nguồn `P0NV`, nên Linux tắt hẳn SSD khi ngủ **[V]**. Một người dùng Slide khác báo SSD cùng chip không tỉnh lại sau khi ngủ ([ayaneo-slide-linux-fixes](https://github.com/jshsakura/ayaneo-slide-linux-fixes)), chưa rõ nguyên nhân. SSD chết giải thích được việc thiếu `BACK`, nhưng không giải thích được màn đen **[I]**.
+- Khi FADT bật Modern Standby, `amdgpu` ngủ theo nhánh S0ix. Ở chế độ S3 của BIOS, nó bỏ qua bước ngủ này **[V, đọc mã kernel 7.4]**. Báo cáo ngủ tốt có ghi chế độ của cộng đồng là ở chế độ S3, nên không so được với máy này.
+- Đã loại: SMI `0xD1` của NVMe, vì `WD3C` không bao giờ bằng 1 **[V]**.
+- **Log thứ hai (09:14 ngày 28/12/2026), không còn `acpi=strict`, `heartbeat fix: active`, loader mới từ USB [V, log máy thật]:** bước 1 và bước 2 đạt. Bước 3 (ngủ thật 30 giây, thức bằng đồng hồ) có `START`, không có `BACK`. Vậy lỗi không cần nút nguồn. Bước 2 đã đi qua mọi driver, tắt/bật nguồn `P0NV` của SSD và các thông báo `_DSM`, nên chỉ còn phần ngủ thật là chưa đạt lần nào; nghi ngờ SSD yếu đi. Bước 2 chỉ kéo dài khoảng 1 giây vì có ngắt chờ sẵn.
+- **Số đếm của `UPHK` sau lần treo đó: `0 2 2 2 1 46 90 47 0 0` [V, máy thật].** Thứ tự: cờ, tắt màn hình, standby, low power, wake, nhiệt độ lúc thức, cờ lúc thức, nhiệt độ cao nhất, giây, `0xB9`. Hai lần ngủ (bước 2 và 3), một lần thức (bước 2). Vậy ở bước 3 Linux **không tới được thông báo 8**, tức treo trước khi đánh thức bất kỳ driver nào, và `pm_trace` không giúp được. Các số này còn sau khi treo, giữ nút nguồn và khởi động lại. Đọc bằng `sudo modprobe ec_sys; sudo od -An -tu1 -j176 -N10 /sys/kernel/debug/ec/ec0/io`. Ô giây sai trên Linux: `Timer` dùng jiffies, không chạy khi ngủ **[V, đọc mã]**.
+- Giữa thông báo 5 và 8, thứ duy nhất bước 2 không có là vòng `s2idle`, nơi CPU nghỉ và chip vào S0i3. Lệnh báo SMU vào/ra (`amd_pmc`) đã chạy được ở bước 2 **[V, đọc mã]**.
+- **Firmware SMU của BIOS này là 76.18.0** (byte `00 12 4C 04` tại `0x154160` và `0x5E3160`, giống nhau ở ba ROM và dump máy thật) **[V]**. Công cụ [amd-debug-tools](https://pypi.org/project/amd-debug-tools/) của AMD cảnh báo "Platform may hang resuming" cho Phoenix (`0x19`, model `0x74`/`0x78`) khi SMU từ 76.18.0 đến 76.60.0, và khuyên nâng firmware hoặc thêm `pcie_port_pm=off` **[V, đọc mã công cụ]**. Máy này là model `0x74` **[V, log]**. SMU nằm trong vùng PSP có chữ ký, không tự thay được. Không tìm thấy BIOS mới hơn 20240606 (28/12/2026).
+- Phép thử `ports`: ghi `d3cold_allowed` = 0 cho mọi thiết bị sau cổng PCIe, nên cổng ở lại D0 **[V, đọc mã]**. Khác `pcie_port_pm=off` ở chỗ hai cổng USB4 trống có `HotPlugSupportInD3` vẫn có thể ngủ, và SSD giữ nguồn `P0NV`. Nếu `ports` treo mà `shallow` không treo, thử thêm đúng `pcie_port_pm=off` trước khi loại hướng này.
+- **Kết quả `ports` [V, máy thật, 28/12/2026]:** cùng lệnh `rtcwake -m freeze -s 30`, ngủ và thức được 3/3 lần, `last_hw_sleep` = 29963500, 29991912, 29352019 µs, tức chip vào S0i3 gần suốt. Không giữ cổng thì đã treo ở cả hai lần ngủ thật có log. Phép thử đổi hai thứ cùng lúc (cổng ở D0, thiết bị không mất nguồn, gồm SSD), nên chưa tách được thứ nào quyết định; khớp với cảnh báo của AMD về cổng PCIe. `shallow` không cần thử nữa.
+- **Cách sửa phía Linux (người dùng không muốn dùng, muốn sửa trong loader):** file `/etc/udev/rules.d/99-as01-sleep.rules`, một dòng: `ACTION=="add", SUBSYSTEM=="pci", KERNEL!="0000:00:*", ATTR{d3cold_allowed}="0"`. Không cần tham số khởi động. Mỗi bản Linux phải thêm một lần. Quy tắc này, ngủ lâu và thức bằng nút nguồn: chưa thử trên máy thật. Các bản `linux_sleep.sh` cũ ghi `d3cold_allowed` về 1 (cả thảy hoặc riêng SSD), làm mất tác dụng tới lần khởi động lại.
+- Phép thử `shallow`: gỡ driver `amd_pmc`, cách mà `Documentation/arch/x86/amd-debugging.rst` của kernel khuyên khi treo lúc vào hoặc ra ngủ. `_DSM` và `UPHK` vẫn chạy nên quạt vẫn tắt.
+- **Sửa trong loader: giữ `GP18` ở D0.** Ngày 28/12/2026, sau khi người dùng nhận loader `7a28051b…`: `rtcwake -m freeze -s 30` ngủ và thức được 3/3 lần, `last_hw_sleep` = 30090789, 24564178, 30103240 µs **[V, máy thật, người dùng báo]**. Sau đó ngủ một lần hơn 5 phút cũng thức được, `last_hw_sleep` = 391941466 µs (người dùng được hướng dẫn thức bằng nút nguồn), quạt tắt lúc ngủ (người dùng báo). Bảng đã nạp (có `GP18` trong `/proc/acpi/wakeup`) và `d3cold_allowed` của SSD = 1, tức quy tắc udev không có tác dụng **[V, máy thật, người dùng báo]**. Vậy chỉ giữ `GP18` là đủ; SSD vẫn được phép mất nguồn. Bảng [gp18.asl](tools/acpifix/gp18.asl) thêm ba đối tượng cho `\_SB.PCI0.GP18` (`00:08.2`, phía trên `1022:1502`):
+  - Lý do chọn cổng này: kernel có `quirk_tuxeo_rp_d3` (`arch/x86/pci/fixup.c`), giữ ở D0 đúng cổng nằm trên `1022:1502` để tránh treo khi thức từ s2idle, trên laptop TUXEDO có "a specific old BIOS". Trong [luồng thư của bản vá](https://lkml.iu.edu/hypermail/linux/kernel/2412.1/03629.html), chip của máy đó là family 19h model 74h, cùng loại với Slide. Quirk chỉ xét đúng máy TUXEDO nên không chạy ở đây. Cổng `00:08.3` đã có quirk khác (`disabling D3cold for suspend` trong log).
+  - `_S0W` = 0 là mức ngủ sâu nhất. Linux chỉ xét nó khi cổng có `_PS0` và `_PRW` hợp lệ **[V, đọc mã]**. `_PRW` = `{8, 4}`, giống `GPP1`, nên không bật thêm GPE nào. Không dùng GPE `0x10`: Linux sẽ thôi tự bật `_E10` của BIOS **[V, đọc mã]**.
+  - Đã kiểm: nạp cùng 27 bảng thật của máy trong `acpiexec`, không có lỗi mới **[V]**. Linux 7.3.9 trong QEMU, bảng cùng nội dung gắn vào một card mạng ở `00:08.2`: không có bảng thì ngủ ở `D3hot`, có bảng thì `D0`, bỏ `_PRW` thì lại `D3hot` **[V, QEMU]**. Đó là thiết bị thường, không phải cổng, vì cổng PCIe của QEMU không có D3.
+  - Windows không nhận bảng này. Loader gỡ nó nếu trước đó đã thử mở Linux trong cùng lần bật máy **[V, QEMU]**.
+  - Kiểm trên Linux: `grep GP18 /proc/acpi/wakeup` phải có một dòng. Trước khi thử phải bỏ quy tắc udev ở trên, nếu không thì không biết cái nào có tác dụng.
+  - Nếu vẫn treo, thử riêng từng cổng: ghi `0` vào `d3cold_allowed` của các thiết bị ngay dưới một cổng rồi `rtcwake -m freeze -s 30`.
+- **Phương án dự phòng, không làm:** loader đổi `_HID` `AMDI0009` của `PEP` khi mở hệ không phải Windows: `amd_pmc` không nạp, còn `_CID` `PNP0D80` giữ `_DSM` **[I]**. Mất ngủ sâu nên tốn pin hơn; một người dùng Slide khác đo khoảng 1,9 W khi ngủ không có S0i3.
+- Những người dùng Slide khác báo ngủ và thức được trên Linux đều không có thiết bị `AMDI0009` (BIOS ở chế độ S3), nên chip không vào S0i3.
+- So sánh khi cần: boot Ubuntu thẳng bằng F7. Quạt không tắt khi ngủ ở lần thử F7 là bình thường.
+
+**Loader trong ổ trong là bản cũ.** Lần boot 08:20 ngày 28/12/2026 không có USB nào mà vẫn có bảng `UPHK`, và script báo `heartbeat fix: NOT active` **[V, log máy thật]**. Vậy loader đã được cài vào ổ trong, có vẻ trước khi có nhóm `heartbeat` **[I]**. Phải chạy lại script cài từ bộ USB mới, và chỉ bỏ `acpi=strict` khi `log` báo `active`.
+
+**Tay cầm tự ngắt và nối lại khoảng mỗi 1,2 giây trên Linux** (`usb 1-3`, `045e:028e`), ở cả hai lần boot trong log **[V, log máy thật]**. Nguyên nhân: **[U]**.
+
 **Loader** [acpifix](tools/acpifix/acpifix.c), tên trên màn hình "Frog's OS Loader For AS01". Vá bảng ACPI đang chạy trong RAM rồi mở hệ điều hành được chọn, nên bản vá có tác dụng với mọi hệ mở qua nó. Nhóm nào không khớp thì bỏ qua nhóm đó, vẫn mở hệ điều hành. Không ghi file hay SPI. Chỉ mục `D`, `E`, lần mở hệ bị từ chối chữ ký và lần chọn hệ khác lần trước ghi biến UEFI. Bản trước, chạy từ USB với các mức `0`, `A`–`E`, đã chạy trên máy thật. Bản này đã mở được Windows từ USB trên máy thật, và lần đó bị 0x133 (người dùng báo, 25/12/2026); phần tắt ngắt chân 32 thêm sau đó cũng đã chạy trên máy thật **[V, ảnh chụp máy thật]**. Màn hình xoay đúng chiều.
 
 - **Dựng:** `tools/acpifix/build.sh` tạo `out/usb`. Chép mọi thứ trong đó vào gốc USB FAT32 (MBR), hoặc chạy script cài từ đó. `font.bin` do [make_font.py](tools/acpifix/make_font.py) tạo từ `unicode.pf2` của Ubuntu, tức font mà GRUB của Ubuntu dùng: GNU Unifont 8×16, gói Ubuntu ghi giấy phép GPL-2+ **[V]**. Memtest86+ được tải về và kiểm hash. `EXTRA=-DEC_MODEL` tạo bản có EC giả cho máy ảo: không đưa bản đó lên máy thật.
@@ -380,7 +424,7 @@ Chuỗi sự kiện:
 - **Nhớ hệ đã chọn:** biến `FrogLastSystem` (NV và BS) giữ phân vùng và đường dẫn file, không giữ số thứ tự. Chỉ ghi khi người dùng tự chọn trong menu, hệ đó nạp được, và khác lần trước. Chọn Tools hoặc chọn từ F7 thì không ghi. Ổ của hệ đó vắng mặt thì bôi mục đầu và vẫn nhớ. Đã thử các trường hợp này trong QEMU **[V, QEMU]**. Chưa thử trên máy thật.
 - **Tên cũ "Frog's Bootloader":** chỉ còn ở chuỗi `MARK` trong loader và một comment trong script flash EC, đều không hiện trên màn hình. Không đổi `MARK`: loader nhận ra các bản khác của chính nó qua chuỗi này. Tới 25/12/2026 người dùng chỉ chạy loader từ USB, chưa cài vào ổ trong (người dùng báo), nên script cài không cần nhận tên cũ.
 - **Tìm hệ điều hành:** `bootmgfw.efi` và các bộ khởi động trong danh sách `LOADERS`, ở mọi thư mục `\EFI`, trên mọi ổ kể cả ổ chứa loader. Tên hiện theo tên thư mục; `\EFI\AS01\names.txt` đổi tên bằng dòng `thư_mục=Tên`. `\EFI\BOOT\BOOTX64.EFI` cũng được liệt kê, trừ khi nội dung giống hệt một hệ đã thấy trên ổ đó hoặc là chính loader. Limine có thể nằm ở đó.
-- **Vá:** luôn áp `ac`, `touch`, `button`. Thêm bảng `UPHK` ([uphk.asl](tools/acpifix/uphk.asl)) chỉ khi nhận ra EC bản 5 hoặc 6. Bảng này chỉ ghi cờ EC RAM `0xB0` và số đếm (mục 5.10).
+- **Vá:** luôn áp `ac`, `touch`, `button`, `heartbeat`. Thêm bảng `UPHK` ([uphk.asl](tools/acpifix/uphk.asl)) chỉ khi nhận ra EC bản 5 hoặc 6. Bảng này chỉ ghi cờ EC RAM `0xB0` và số đếm (mục 5.10). Khi mở hệ không phải Windows thì thêm bảng `GP18D0` ([gp18.asl](tools/acpifix/gp18.asl)), không phụ thuộc EC. Loader nhận ra Windows theo đường dẫn `bootmgfw.efi`.
 - **Nhận ra EC:** hai ảnh cùng báo `0.1B.1`. Loader đặt cờ `0xB0` = `5Ah`, chờ tối đa 10 giây xem `0xB9` khác 0 không, rồi xóa cờ. Chỉ EC bản 5 và 6 ghi ô này. Quạt dừng khoảng 1 giây trong lúc đó **[I]**. EC bản 1 đến 4 hiện là "Original EC".
 - **Linux và `UPHK`:** theo `drivers/acpi/x86/s2idle.c`, Linux gọi `_DSM` với revision 0. DSDT trả mặt nạ `03h` cho UUID của AMD, nên chỉ UUID của Microsoft được dùng: ngủ là 3, 7, 5; thức là 6, 8, 4 **[V, đọc mã]**. `acpiexec` cho kết quả đúng **[V]**.
 - **Màn hình:** `ScreenRotation` gỡ phần xoay khi rời Setup (sự kiện BeforeBoot của AMITSE, GUID `3677770F-EFB2-43B2-B8AE-B302E9604882`) **[V, đọc mã]**. Chương trình boot thấy tấm nền dọc 1080×1920, nên loader tự xoay theo `ScreenRotationPolicy` và tự vẽ chữ, mỗi chấm của font thành 2×2 điểm ảnh (`SCALE` trong `acpifix.c`). Font này mới xem trong QEMU **[V, QEMU]**. Chiều xoay đúng trên máy thật **[V, ảnh chụp máy thật]**.
@@ -396,10 +440,10 @@ Chuỗi sự kiện:
 - Bản loader cũ có mục `F` dừng quạt 10 giây; đã chạy trên máy thật (24/12/2026), quạt dừng hẳn (người dùng nghe).
 - Boot qua loader làm đổi số đo TPM, nên BitLocker có thể đòi recovery key, và đòi lại khi đổi giữa hai đường mở Windows (loader và F7) **[I]**. Lưu khóa trước.
 
-**ROM mod:** `tools/build_bios_acpi.py` nhận dump hoặc ROM 32G, chỉ ghi vào `as01-dump-*/`. Mặc định vá cả bốn nhóm: `ac`, `touch`, `button` và `signal`. Có đủ bốn nhóm thì không cần USB nữa, trừ khi muốn nạp EC. **Không flash:** ảnh phá chữ ký capsule, FV chính không có bản dự phòng, chưa có đường cứu.
+**ROM mod:** `tools/build_bios_acpi.py` nhận dump hoặc ROM 32G, chỉ ghi vào `as01-dump-*/`. Mặc định vá cả năm nhóm: `ac`, `touch`, `button`, `heartbeat` và `signal`. Có đủ năm nhóm thì không cần USB nữa, trừ khi muốn nạp EC. **Không flash:** ảnh phá chữ ký capsule, FV chính không có bản dự phòng, chưa có đường cứu.
 
 - `signal` chỉ dành cho ROM (`ROM_GROUPS` trong `patch_acpi.py`), không đưa vào `GROUPS` vì loader đếm menu theo `GROUPS`. DSDT `[0x8244, 0x827D)`, 57 byte: `EC0.SECC`, `ECMD`, `ECWT` không có nơi gọi trong ROM lẫn trong bảng đang chạy **[V, dump]**, thay bằng `Field` cho EC RAM `0xB0` và method `UPHK`: 5, 7 đặt cờ `5Ah`; 4, 8 xóa; 0, 3, 6 giữ nguyên. Không có số đếm `Last standby`.
-- Ảnh dựng từ dump ngày 23/12/2026: `as01-dump-acpi/bios-4fix-DO-NOT-FLASH.rom`, SHA-256 `e5dada4d8f05b9bc27a24a00fd4406a4c65a821f3e100213183db7e190a3afc4`, đầu vào `87da53681c598dc820c54d864da1772569eb46cd38b60c924ab1bc8f3b2f1d7d`. Mọi byte ngoài `[0x10D25F0, 0x12523E4)` giữ nguyên, thông báo UEFIExtract giống ảnh vào, dịch ngược hai bảng chỉ khác đúng chỗ vá, DSDT đã vá chạy đúng trong `acpiexec` **[V]**.
+- Ảnh dựng từ dump ngày 23/12/2026, trước khi có nhóm `heartbeat` (lệnh cũ ứng với `ac touch button signal`): `as01-dump-acpi/bios-4fix-DO-NOT-FLASH.rom`, SHA-256 `e5dada4d8f05b9bc27a24a00fd4406a4c65a821f3e100213183db7e190a3afc4`, đầu vào `87da53681c598dc820c54d864da1772569eb46cd38b60c924ab1bc8f3b2f1d7d`. Mọi byte ngoài `[0x10D25F0, 0x12523E4)` giữ nguyên, thông báo UEFIExtract giống ảnh vào, dịch ngược hai bảng chỉ khác đúng chỗ vá, DSDT đã vá chạy đúng trong `acpiexec` **[V]**.
 - **Không dùng ảnh này để flash thật.** Dump đó có `AMD_PBS_SETUP[0x38]` = 0, tức chụp trước khi bật Modern Standby **[V, dump]**. Nạp cả ảnh sẽ mất cài đặt ngủ và đưa fTPM về trạng thái cũ. Phải dump mới rồi dựng lại, và chỉ nên ghi các khối `[0x10D0000, 0x1260000)`.
 - `button` trong ROM không xét FADT như loader. Nếu Setup về mặc định (S3), phải bật lại Modern Standby.
 - Loader không thêm `UPHK` khi DSDT đã có sẵn **[V, QEMU]**. Bản cũ hơn `6718d456…` **không được dùng mức `D`, `E`** trên BIOS đã vá: khai báo trùng method.
@@ -428,6 +472,19 @@ Chuỗi sự kiện:
 ### 5.2 Luồng chính
 
 Vector 0x0000 → reset 0x0070 → init 0x00D2 → main 0x0400 → vòng lặp 0x04AB → dispatcher 0x0D88 (cờ 26h.x/27h.x) → tác vụ định kỳ 0x0E9D.
+
+**Nhịp khoảng 1 ms [I].** `0x0E9D` chạy mỗi nhịp; tác vụ quạt chạy mỗi 1000 nhịp, `0x0FAB` mỗi 60 lần như vậy **[V]**, có vẻ là giây và phút.
+
+**Trạng thái nguồn, XDATA `0x00B0` [V].** `0xA069` chạy mỗi nhịp, xét `0x1604` bit 1 (có vẻ là `SLP_S3#`) và `0x1609` bit 6 (có vẻ là `SLP_S5#`) **[I]**, rồi ghi mã chuyển; `0xC76B` chạy bảng các bước, mỗi mục 5 byte (con trỏ thunk, thời gian chờ, kiểu).
+
+| Mã | Khi nào | Bảng | Các bước chính |
+|---|---|---|---|
+| `82h` (vào S3) | trạng thái 1 hoặc 2, bit 1 = 0, bit 6 = 1 | `0x36EB` | xóa `1606.2`, `1606.4`, `1602.1`, `1609.7`, `1604.2`; `0x163E` = `80h`; trạng thái 3 |
+| `83h` (ra S3) | trạng thái 3, bit 1 = 1 | `0x372C` | đặt lại các bit trên |
+| `84h` (vào S5) | cả hai bit = 0 | `0x36A5` | |
+| `81h` (lên S0) | trạng thái 4 hoặc 5, cả hai bit = 1 | `0x361E` | |
+
+`82h` không chờ lọc nhiễu. Nếu chân này xuống thấp khi vào S0i3 thì EC cắt nguồn sau vài ms. Windows đã vào ngủ sâu 352 lần, tổng 33,6 giây, mà vẫn chạy (mục 4.9), nên có vẻ S0i3 không hạ chân này **[I]**. **Không vá EC theo giả thuyết "EC nhầm S0i3 với S3".**
 
 Từ vector reset, `0x2951` và `0xE1DC` xóa XDATA `0x0000–0x0FFF` và `0x9000–0x97FF` về 0 **[V]**. Mọi giá trị host đã đặt trong hai vùng này đều mất: UMA `0x049F/0x04A0`, cờ quạt `0x91C8`, ngưỡng sạc `0x91D1`, cờ LED `0x9187`. Nhánh `FC` của chế độ flash nhảy thẳng về 0x0400 nên không chạy bước xóa.
 
@@ -779,6 +836,7 @@ Chưa mục nào được thử trên máy thật. Không suy mức an toàn t�
 
 ## 9. Việc còn mở
 
+- Linux: bỏ `acpi=strict` với nhóm `heartbeat` có hết tự khởi động lại không (mục 4.9).
 - 0x133: khởi động khoảng 10 lần bằng loader có `touch_pin_off` với Goodix bật; ai ghi `18043B00` vào chân 32 (mục 4.9).
 - Loader mới trên máy thật: Secure Boot, mục `D` cùng menu F7, hai script cài, boot Linux; thứ gì đánh thức CPU khi ngủ (mục 4.9).
 - Trạng thái fuse PSB, model và điện áp chip SPI, mã chính xác của chip EC (cần máy thật). Nhánh `/S` của `ifu` in dòng `SPIDeviceID=` (hàm `0x2C74`) **[V]**; chụp màn hình khi dump để có ID này. Đây là ID của flash, chưa chắc suy ra được mã chip EC **[I]**.

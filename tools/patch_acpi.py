@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Same-length AML fixes for the AS01 ACPI tables. Never writes to firmware.
 
-  patch_acpi.py IN.aml OUT.aml [ac|touch|button ...]   patch one table file
+  patch_acpi.py IN.aml OUT.aml [ac|touch|button|heartbeat ...]   patch one table file
   patch_acpi.py --header                               print patches.h for tools/acpifix
 
 This file is the only place the patch bytes live: the USB loader and the ROM
@@ -61,6 +61,12 @@ GROUPS = {
     "button": (b"SSDT", b"CPMGPIO0", [
         (aml("7B 60 01 60 A0"), aml("7D 60 01 60 A0"), 1),
     ]),
+    # PMF.PMF1: M492 = M493 (60 s) -> M492 = Zero, so the OS sends no heartbeat. Function 4 is not in the
+    # supported mask, only writes a debug code to port 80h, and returns nothing: Linux repeats it for ever
+    # without acpi=strict and stops after the first with it.
+    "heartbeat": (b"SSDT", b"CPMPMF\0\0", [
+        (aml("70 'M493M492'"), aml("70 00 'M492' A3 A3 A3"), 1),
+    ]),
 }
 
 # Only for a ROM image (build_bios_acpi.py). The USB loader adds uphk.asl instead, so header() must not
@@ -110,7 +116,8 @@ def header():
     lines += ["static const Patch PATCHES[] = {", *rows, "};",
               "static const Group GROUPS[] = {"]
     for name, (signature, table_id, _) in GROUPS.items():
-        lines.append(f'    {{"{name}", "{signature.decode()}", "{(table_id or b"").decode()}"}},')
+        table_id = (table_id or b"").decode().replace("\0", r"\0")  # C compares all 8 bytes
+        lines.append(f'    {{"{name}", "{signature.decode()}", "{table_id}"}},')
     return "\n".join(lines + ["};"]) + "\n"
 
 

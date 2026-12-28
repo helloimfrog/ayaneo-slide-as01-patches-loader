@@ -223,6 +223,7 @@ int main(int argc, char **argv) {
 #else
 
 #include "uphk.h"
+#include "gp18.h"
 #include "font.h"
 typedef struct { const u16 *path; u32 size, crc; } KitFile;
 #include "ecflash.h"
@@ -269,7 +270,7 @@ typedef struct {
     void (*reset)(int, u64, u64, const void *);  // 0: cold
 } Runtime;
 typedef struct Security { u64 (*check)(const struct Security *, const u8 *, const u8 *, u64, u8); } Security;
-typedef struct AcpiTable { u64 (*install)(struct AcpiTable *, const void *, u64, u64 *); } AcpiTable;
+typedef struct AcpiTable { u64 (*install)(struct AcpiTable *, const void *, u64, u64 *); u64 (*uninstall)(struct AcpiTable *, u64); } AcpiTable;
 typedef struct { Guid guid; const u8 *table; } Config;
 typedef struct {
     u8 header[24];
@@ -523,22 +524,23 @@ static const char *patch_live(int group) {
     return patch_table(target, group) ? 0 : "table does not match";
 }
 
-// Let the firmware add a standby table, then check that it is really listed.
-static const char *add_table(const u8 *aml, u32 size) {
-    AcpiTable *acpi;
-    const u8 *xsdt;
-    u64 key;
-    // A patched BIOS (build_bios_acpi.py, "signal") has this method in its DSDT. Never define it twice.
-    if (!(xsdt = find_xsdt())) return "bad XSDT";
-    for (u32 at = 36; at + 8 <= get(xsdt + 4, 4); at += 8) {
+static int in_dsdt(const char *name) {
+    const u8 *xsdt = find_xsdt();
+    for (u32 at = 36; xsdt && at + 8 <= get(xsdt + 4, 4); at += 8) {
         const u8 *t = (const u8 *)get(xsdt + at, 8);
         if (!t || !same(t, "FACP", 4)) continue;
         t = (const u8 *)(get(t + 4, 4) >= 148 && get(t + 140, 8) ? get(t + 140, 8) : get(t + 40, 4));
-        for (u32 i = 36; t && i + 4 <= get(t + 4, 4); i++)
-            if (same(t + i, "UPHK", 4)) return "already in this BIOS";
+        for (u32 i = 36; t && i + 4 <= get(t + 4, 4); i++) if (same(t + i, name, 4)) return 1;
     }
+    return 0;
+}
+
+// Let the firmware add a table, then check that it is really listed.
+static const char *add_table(const u8 *aml, u32 size, u64 *key) {
+    AcpiTable *acpi;
+    const u8 *xsdt;
     if (sys->boot->locate_protocol(&ACPI_TABLE, 0, (void **)&acpi)) return "no ACPI table service";
-    if (acpi->install(acpi, aml, size, &key)) return "table refused";
+    if (acpi->install(acpi, aml, size, key)) return "table refused";
     if (!(xsdt = find_xsdt())) return "bad XSDT";
     for (u32 at = 36; at + 8 <= get(xsdt + 4, 4); at += 8) {
         const u8 *t = (const u8 *)get(xsdt + at, 8);
@@ -1022,16 +1024,39 @@ static void show_machine(void) {
     print(" s\n");
 }
 
+// Linux hangs when it wakes unless this port stays on (gp18.asl). Windows wakes without it, so it never gets the
+// table, also not when another system was tried first. Returns 1 when the fix is missing.
+#ifndef PORT  // a test build can name another device
+#define PORT "GP18"
+#endif
+static int keep_port_on(int windows) {
+    static u64 key;
+    static int added;
+    AcpiTable *acpi;
+    const char *error = 0;
+    if (windows) {
+        if (added && !sys->boot->locate_protocol(&ACPI_TABLE, 0, (void **)&acpi) && !acpi->uninstall(acpi, key)) added = 0;
+        INFO(); print(added ? "SSDT GP18: could not be removed, restart before using Windows\n" : "SSDT GP18: not for Windows, left out\n");
+        return added;
+    }
+    if (!added && !(error = in_dsdt(PORT) ? add_table(AML_gp18, sizeof AML_gp18, &key) : "port not found")) added = 1;
+    if (error) SKIP(); else OK();
+    print("SSDT GP18: wake from sleep in Linux"); if (error) { print(": "); print(error); } print("\n");
+    return error != 0;
+}
+
 static int apply_patches(void) {  // once per power-on; returns the number of skipped fixes
     static int done;
+    u64 key;
     int skipped = 0;
     if (done++) { INFO(); print("ACPI: already patched\n"); return 0; }
     list_tables();
     // The new table first: adding it may rebuild the XSDT, so patch what is listed afterwards.
     if (ec_state == EC_MODDED) {
-        const char *error = add_table(AML_signal, sizeof AML_signal);
+        // A patched BIOS (build_bios_acpi.py, "signal") has this method in its DSDT. Never define it twice.
+        const char *error = in_dsdt("UPHK") ? "already in this BIOS" : add_table(AML_uphk, sizeof AML_uphk, &key);
         if (error) { SKIP(); skipped++; } else OK();
-        print("SSDT UPHK: fan off in sleep, "); number(sizeof AML_signal); print(" bytes"); if (error) { print(": "); print(error); } print("\n");
+        print("SSDT UPHK: fan off in sleep, "); number(sizeof AML_uphk); print(" bytes"); if (error) { print(": "); print(error); } print("\n");
     } else { INFO(); print("SSDT UPHK: fan off in sleep needs the modified EC, left out\n"); }
     for (int g = COUNT(GROUPS); g-- > 0;) {
         INFO(); print(GROUPS[g].signature); print(" fix \""); print(GROUPS[g].name); print("\"\n");
@@ -1334,7 +1359,9 @@ u64 efi_main(Handle self, System *system) {
         text(24 + 8 * CELL_W, 16, os->name, 0);
         show(0, 0, W, LOG_TOP);
         show_machine();
-        if (apply_patches()) pause_us(3000000);
+        // First the new table: adding one may rebuild the list of tables.
+        int skipped = keep_port_on(same(os->path, WINDOWS, sizeof WINDOWS));
+        if (skipped + apply_patches()) pause_us(3000000);
         if (touch_pin_off()) pause_us(3000000);
         starting = os->name;
         picked = direct < 0 ? os : 0;

@@ -11,8 +11,10 @@ rm -rf "$USB"
 mkdir -p "$USB/EFI/BOOT" "$USB/EFI/AS01"
 python3 -B ../patch_acpi.py --header > out/patches.h
 python3 -B build_ecflash.py
-iasl -p out/signal uphk.asl > out/iasl.log || { cat out/iasl.log >&2; exit 1; }
-{ echo "static const u8 AML_signal[] = {"; xxd -i < out/signal.aml; echo "};"; } > out/uphk.h
+for t in uphk gp18; do
+    iasl -p "out/$t" "$t.asl" > out/iasl.log || { cat out/iasl.log >&2; exit 1; }
+    { echo "static const u8 AML_$t[] = {"; xxd -i < "out/$t.aml"; echo "};"; } > "out/$t.h"
+done
 { echo "static const u8 FONT[] = {"; xxd -i < font.bin; echo "};"; } > out/font.h
 FLAGS="-std=c11 -Wall -Wextra -Werror -O1 -Iout ${EXTRA:-}"
 clang --target=x86_64-unknown-windows $FLAGS -ffreestanding -fno-builtin -fno-stack-protector \
@@ -37,6 +39,6 @@ if [ -f "$KEY/db.key" ] && [ -z "${EXTRA:-}" ]; then
     echo "Signed with $KEY"
 fi
 
-cp install_linux.sh install_windows.bat "$USB/"
+cp install_linux.sh install_windows.bat ../linux_sleep.sh "$USB/"
 (cd "$USB" && find EFI -type f | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
 shasum -a 256 "$USB/EFI/BOOT/BOOTX64.EFI"

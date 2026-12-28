@@ -5,7 +5,8 @@ from io import StringIO
 from pathlib import Path
 import re
 from shutil import which
-from subprocess import run
+from subprocess import DEVNULL, run
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -149,6 +150,7 @@ class ACPITests(unittest.TestCase):
             "ac": [9, 0x7DFF, 0x7FF5, 0x7FF6, 0x7FF7, 0x800A, 0x800B, 0x800C, 0x82C6,
                    0x84EE, 0x84EF, 0x84F0, 0x8537, 0x8538, 0x8539],
             "button": [9, 0x86D],
+            "heartbeat": [9, *range(0x85E, 0x866)],
         }
         for group, old in self.tables.items():
             new = patch_acpi.apply(old, group)
@@ -176,6 +178,37 @@ class ACPITests(unittest.TestCase):
                 patch_acpi.apply(table[:-1], group)
         with self.assertRaisesRegex(ValueError, "wrong table"):
             patch_acpi.apply(self.tables["ac"], "button")
+
+    @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
+    def test_heartbeat_is_off(self):
+        """APMF in acpiexec. Slack mode (Linux without acpi=strict) answers function 4, so amd_pmf repeats it for ever."""
+        stock_table = self.tables["heartbeat"]
+        start = self.fv.index(b"OEMPMF\0\0") - 16
+        oem = self.fv[start:start + int.from_bytes(self.fv[start + 4:start + 8], "little")]
+
+        def call(table, *options):
+            table = bytearray(table.replace(b"OPM4", b"APX4"))  # AmdCpmPmfDxe does this at boot
+            table[9] = (table[9] - sum(table)) % 256
+            with TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                (tmp / "d.asl").write_text('DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Method (M460, 7) {} '
+                                           'Method (M013, 4) { Return (0) } Method (M011, 4) { Return (0) } }')
+                run(["iasl", "-p", tmp / "d", tmp / "d.asl"], check=True, capture_output=True)
+                (tmp / "p.aml").write_bytes(table)
+                (tmp / "o.aml").write_bytes(oem)
+                script = "evaluate \\_SB.PMF.APMF 4 0;evaluate \\_SB.PMF.APMF 1 0;evaluate \\_SB.DPX4"
+                out = run(["acpiexec", "-di", *options, "-fv", "0x3C", "-b", script, tmp / "d.aml", tmp / "p.aml", tmp / "o.aml"],
+                          capture_output=True, text=True, cwd=tmp, timeout=30).stdout
+            answered = "No object was returned from evaluation of \\_SB.PMF.APMF" not in out
+            data = bytes.fromhex(re.search(r"0000: ((?:[0-9A-F]{2} ){16})", out)[1])
+            return answered, data[:11], int.from_bytes(data[11:15], "little"), "00000000D6040001" in out
+
+        self.assertEqual(call(stock_table, "-es")[0::2], (True, 0x3C3C3C3C))   # repeats
+        self.assertEqual(call(stock_table)[0::2], (False, 0x3C3C3C3C))         # acpi=strict: stops after the first
+        self.assertTrue(call(stock_table, "-es")[3])                           # and each one writes to port 80h
+        fixed = call(patch_acpi.apply(stock_table, "heartbeat"), "-es")
+        self.assertEqual(fixed[2], 0)                                          # interval 0: amd_pmf never starts it
+        self.assertEqual(fixed[1], call(stock_table, "-es")[1])                # the other parameters are unchanged
 
     def test_signal_is_only_for_the_rom(self):
         self.assertNotIn("signal", patch_acpi.header())
@@ -252,8 +285,10 @@ class ACPITests(unittest.TestCase):
         everything, changes = build_bios_acpi.build(rom, list(patch_acpi.ROM_GROUPS))
         self.assertEqual((everything[:start], everything[end:]), (rom[:start], rom[end:]))
         dsdt, gpio = build_bios_acpi.TABLES["ac"][0], build_bios_acpi.TABLES["button"][0]
+        pmf = build_bios_acpi.TABLES["heartbeat"][0]
         allowed = {dsdt + 9, *(dsdt + i for i in (0x7DFF, *range(0x7FF5, 0x800D), 0x82C6, *range(0x84EE, 0x853A))),
-                   *range(dsdt + 0x75F9, dsdt + 0x76FF), *range(dsdt + 0x8244, dsdt + 0x827D), gpio + 9, gpio + 0x86D}
+                   *range(dsdt + 0x75F9, dsdt + 0x76FF), *range(dsdt + 0x8244, dsdt + 0x827D), gpio + 9, gpio + 0x86D,
+                   pmf + 9, *range(pmf + 0x85E, pmf + 0x866)}
         self.assertTrue({at for at, _, _ in changes} <= allowed)
         for variant in ("16G", "64G"):
             with self.assertRaisesRegex(ValueError, "main FV"):
@@ -306,7 +341,7 @@ def run_8051(code, pc, xdata):
 
 @unittest.skipUnless(which("iasl") and which("acpiexec"), "needs acpica")
 class StandbyHookTests(unittest.TestCase):
-    """uphk.asl in acpiexec."""
+    """uphk.asl and gp18.asl in acpiexec."""
     EC = "\\_SB.PCI0.SBRG.EC0."
 
     # Linux s2idle.c: functions 2-5 of the AMD UUID are masked out on this DSDT, so only the
@@ -318,15 +353,21 @@ class StandbyHookTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "dsdt.asl").write_text(
-                'DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Scope (\\_SB) { Device (PCI0) { Name (_ADR, 1) Device (SBRG) { Name (_ADR, 1)'
+                'DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Scope (\\_SB) { Device (PCI0) { Name (_ADR, 1) Device (GP18) { Name (_ADR, 0x00080002) } Device (SBRG) { Name (_ADR, 1)'
                 ' Device (EC0) { Name (_HID, EisaId ("PNP0C09")) } } } } }')
-            for source in (tmp / "dsdt.asl", stock.TOOLS / "acpifix/uphk.asl"):
+            for source in (tmp / "dsdt.asl", stock.TOOLS / "acpifix/uphk.asl", stock.TOOLS / "acpifix/gp18.asl"):
                 run(["iasl", "-p", tmp / source.stem, source], check=True, capture_output=True)
-            script = ";".join(f"evaluate {self.EC}{c}" for c in commands)
-            out = run(["acpiexec", "-b", script, tmp / "dsdt.aml", tmp / "uphk.aml"],
+            script = ";".join(f"evaluate {c if c[0] == chr(92) else self.EC + c}" for c in commands)
+            out = run(["acpiexec", "-b", script, tmp / "dsdt.aml", tmp / "uphk.aml", tmp / "gp18.aml"],
                       capture_output=True, text=True, cwd=tmp, timeout=30).stdout
         self.assertNotIn("Exception", out.split("evaluate", 1)[-1])
         return out
+
+    def test_port_can_only_wake_from_d0(self):
+        """Linux needs all three objects to keep the port on: _PS0, a wake event and _S0W = 0."""
+        out = self.calls(["\\_SB.PCI0.GP18." + name for name in ("_S0W", "_PRW", "_PS0")])
+        self.assertEqual([int(v, 16) for v in re.findall(r"\[Integer\] = ([0-9A-F]+)", out)], [0, 8, 4], out)
+        self.assertNotIn("failed", out)
 
     def test_linux_call_order(self):
         for enter, leave in self.LINUX:
@@ -479,6 +520,115 @@ class AFUScriptTests(unittest.TestCase):
     def test_verify_script_never_writes(self):
         text = (stock.ROOT / "tools/afu_verify.bat").read_text("ascii")
         self.assertEqual(re.findall(r"^AFUWINx64\.exe (.*)$", text, re.M), ['"%ROM%" /D'])
+
+
+class LinuxSleepScriptTests(unittest.TestCase):
+    """The script on a fake /sys. A hang is a START that a different boot finds without a BACK."""
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+        for name in ("power", "class/dmi/id", "devices/pci0000:00/0000:00:01.2/0000:01:00.0", "firmware/acpi/tables",
+                     "bus/platform/drivers/amd_pmc/AMDI0009:00", "power/suspend_stats", "kernel/debug/ec/ec0", "bin", "log"):
+            (self.tmp / name).mkdir(parents=True)
+        (self.tmp / "kernel/debug/ec/ec0/io").write_bytes(bytes(range(256)))
+        for name, text in {"power/state": "freeze mem", "power/pm_test": "[none] core processors platform devices freezer",
+                           "power/pm_debug_messages": "0", "power/pm_print_times": "0", "power/suspend_stats/last_hw_sleep": "25000000",
+                           "devices/pci0000:00/0000:00:01.2/0000:01:00.0/d3cold_allowed": "1", "bus/platform/drivers/amd_pmc/unbind": "-", "class/dmi/id/board_name": "AS01",
+                           "firmware/acpi/tables/SSDT5": "pM493M492", "firmware/acpi/tables/MSDM": "secret"}.items():
+            (self.tmp / name).write_text(text + "\n")
+        for tool in ("rtcwake", "dmesg", "journalctl", "lspci", "efibootmgr", "sync", "modprobe"):
+            (self.tmp / "bin" / tool).write_text(f"#!/bin/sh\necho {tool} \"$@\"\n")
+            (self.tmp / "bin" / tool).chmod(0o755)
+        # date runs once at the start, just before the sleep and three times just after it: note the settings each time
+        (self.tmp / "bin/date").write_text('#!/bin/sh\ncat "$SYS"/power/pm_test "$SYS"/bus/platform/drivers/amd_pmc/unbind '
+                                           '"$SYS"/devices/pci0000:00/0000:00:01.2/0000:01:00.0/d3cold_allowed | tr "\\n" " " >> "$SYS/seen"\n'
+                                           'echo >> "$SYS/seen"\n/bin/date "$@"\n')
+        (self.tmp / "bin/date").chmod(0o755)
+
+    def start(self, *args, boot="b"):
+        (self.tmp / "seen").write_text("")
+        return run(["bash", stock.TOOLS / "linux_sleep.sh", *args], capture_output=True, text=True, cwd=self.tmp, timeout=30,
+                   stdin=DEVNULL, env={"PATH": f"{self.tmp / 'bin'}:/usr/bin:/bin", "SYS": str(self.tmp),
+                                       "LOG": str(self.tmp / "log"), "WAIT": "0", "BOOT": boot})
+
+    def steps(self, text=None):
+        path = self.tmp / "log/steps.txt"
+        if text is not None:
+            path.write_text("".join(f"2026-12-28 08:00:00 {line}\n" for line in text))
+        return re.findall(r" START (.*?),", path.read_text())
+
+    def test_all_pass(self):
+        out = self.start()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.steps(), ["1 drivers", "2 firmware", "3 clock", "4 key"])
+        self.assertEqual([line.split()[0] for line in (self.tmp / "seen").read_text().splitlines()
+                          if line.split()[0] in ("devices", "platform")], ["devices"] * 4 + ["platform"] * 4)
+        self.assertIn("rtcwake -m freeze -s 30", out.stdout)
+        ec = re.findall(r" EC (.*?) \(.*: +([\d ]+)$", (self.tmp / "log/steps.txt").read_text(), re.M)
+        self.assertEqual([name for name, _ in ec], ["at start", "after 1 drivers", "after 2 firmware", "after 3 clock", "after 4 key"])
+        self.assertEqual({tuple(map(int, text.split())) for _, text in ec}, {tuple(range(0xB0, 0xBA))})
+        self.assertEqual((self.tmp / "power/pm_test").read_text(), "none\n")
+        self.assertIn("heartbeat fix: NOT active", out.stdout)
+
+    def test_goes_on_after_the_first_script(self):
+        """The log that the first version of the script left on the real machine."""
+        done = ["START 1 drivers, kernel 7", "BACK 1 drivers", "ALIVE 1 drivers, 15 s later", "START 4 key, kernel 7"]
+        self.steps(done)
+        self.start()
+        self.assertEqual(self.steps()[2:], ["2 firmware", "3 clock"] + ["4 key ports"] * 3)
+
+    def test_after_a_hang(self):
+        def fates(*names):
+            return [line for name in names for line in
+                    ([f"START {name[1:]}, boot a, x"] + ([] if name[0] == "-" else [f"BACK {name[1:]}"]))]
+
+        ports, shallow = (["3 clock " + how] * 3 + ["4 key " + how] for how in ("ports", "shallow"))
+        until3 = ("+1 drivers", "+2 firmware", "-3 clock")   # what the real machine did on 2026-12-28
+        for before, expected in (
+                (until3, ports),
+                (until3 + ("+3 clock ports", "-3 clock ports"), shallow),
+                (until3 + ("+3 clock ports",) * 3 + ("-4 key ports",), shallow),
+                (until3 + ("-3 clock ports", "-3 clock shallow"), []),
+                (("+1 drivers", "+2 firmware", "+3 clock", "-4 key"), ["4 key ports"] * 3)):
+            # the restart after the hang
+            (self.tmp / "bus/platform/drivers/amd_pmc/unbind").write_text("-\n")
+            (self.tmp / "devices/pci0000:00/0000:00:01.2/0000:01:00.0/d3cold_allowed").write_text("1\n")
+            self.steps(fates(*before))
+            out = self.start()
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(self.steps()[len(before):], expected, before)
+            seen = [line.split()[1:] for line in (self.tmp / "seen").read_text().splitlines()]
+            if expected:   # what was set just before the first sleep: amd_pmc, then the device behind the port
+                self.assertEqual(seen[1][-2:], ["-", "0"] if "ports" in expected[0] else ["AMDI0009:00", "1"])
+
+    def test_same_boot_is_no_hang(self):
+        self.steps(["START 1 drivers, boot b, x"])
+        self.start()
+        self.assertEqual(self.steps(), ["1 drivers", "2 firmware", "3 clock", "4 key"])
+
+    def test_refused_sleep_does_not_count(self):
+        (self.tmp / "bin/rtcwake").write_text("#!/bin/sh\nexit 1\n")
+        for _ in range(2):
+            self.assertNotEqual(self.start().returncode, 0)
+        self.assertEqual(self.steps(), ["1 drivers", "2 firmware", "3 clock", "3 clock"])
+        self.assertNotIn("BACK 3", (self.tmp / "log/steps.txt").read_text())
+
+    def test_log(self):
+        (self.tmp / "firmware/acpi/tables/SSDT5").write_bytes(b"p\0M492\xA3\xA3\xA3")
+        out = self.start("log")
+        self.assertIn("heartbeat fix: active", out.stdout)
+        self.assertEqual(self.steps(), [])
+        with tarfile.open(next(self.tmp.glob("as01-sleep-*.tar.gz"))) as tar:
+            names = [Path(name).name for name in tar.getnames()]
+        self.assertIn("SSDT5", names)
+        self.assertNotIn("MSDM", names)
+
+    def test_wrong_machine(self):
+        (self.tmp / "class/dmi/id/board_name").write_text("X\n")
+        self.assertNotEqual(self.start().returncode, 0)
+        self.assertFalse((self.tmp / "log/steps.txt").exists())
 
 
 class InstallerTests(unittest.TestCase):
