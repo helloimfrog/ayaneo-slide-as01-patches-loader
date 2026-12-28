@@ -2,7 +2,7 @@
 
 The rules, the labels [V] [I] [U] and the list of sections are in [AGENTS.md](../../AGENTS.md).
 
-Two parts that only work together: [ec.py](ec.py) changes the EC, and [uphk.asl](uphk.asl) is a new ACPI table that tells the EC when the OS sleeps. The loader adds the table only when it recognizes the modified EC.
+Two parts that only work together: [ec.py](ec.py) changes the EC, and [uphk.asl](uphk.asl) is a new ACPI table that tells the EC when the OS sleeps. It also calls the table of [09-sleep-lights](../09-sleep-lights/README.md), if that is loaded. The loader adds the table only when it recognizes the modified EC, and shows its counters as `Last standby` ([loader.h](loader.h)).
 
 The changed bytes are in [ec.py](ec.py). The built image, its SHA-256 and flashing: section 5.10 ([docs/5-ec.md](../../docs/5-ec.md)).
 

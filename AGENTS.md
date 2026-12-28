@@ -48,21 +48,22 @@ The analysis is static, plus a BIOS dump (32G version) and an EC dump from a rea
 |---|---|---|---|
 | [01-ac-status](patches/01-ac-status/README.md) | Windows loses the battery % while charging | ACPI | works |
 | [02-touch-bluescreen](patches/02-touch-bluescreen/README.md) | blue screen 0x133 at startup | ACPI, loader | ran, needs more boots |
-| [03-power-button](patches/03-power-button/README.md) | the power button does not wake the machine | ACPI | works |
-| [04-sleep-fan](patches/04-sleep-fan/README.md) | the fan keeps running in sleep | EC, new ACPI table | works |
+| [03-power-button](patches/03-power-button/README.md) | the power button does not wake the machine | ACPI, loader | works |
+| [04-sleep-fan](patches/04-sleep-fan/README.md) | the fan keeps running in sleep | EC, new ACPI table, loader | works |
 | [05-low-battery-fan](patches/05-low-battery-fan/README.md) | the fan fails after the battery was at 15 % or below | EC | in use, fault never reproduced |
 | [06-linux-heartbeat](patches/06-linux-heartbeat/README.md) | Linux restarts by itself without `acpi=strict` | ACPI | active, no restart seen so far |
 | [07-linux-wake-hang](patches/07-linux-wake-hang/README.md) | Linux wakes to a black screen | new ACPI table, loader | works |
-| [08-brightness](patches/08-brightness/README.md) | lowest and highest brightness look the same | ACPI | tried |
+| [08-brightness](patches/08-brightness/README.md) | lowest and highest brightness look the same | ACPI, loader | tried |
+| [09-sleep-lights](patches/09-sleep-lights/README.md) | the stick lights stay on in sleep | new ACPI table (called by the one of 04), loader | not tried yet |
 
 A folder is `<number>-<name>`. Numbers never change; a new fix takes the next one. It holds a `README.md` (fault, patch, state, evidence) and only the parts it needs:
 
 | File | What it is | How it gets in |
 |---|---|---|
-| `acpi.py` | changed bytes of an ACPI table (`GROUPS`) | by itself: `tools/patch_acpi.py` reads every one, and the loader applies every group on each system unless `apply_patches` in `loader/acpifix.c` skips it |
+| `acpi.py` | changed bytes of an ACPI table (`GROUPS`) | by itself: `tools/patch_acpi.py` reads every one, and the loader applies every group on each system unless the `loader.h` of the fix rules it out (03, 08) |
 | `ec.py` | changed bytes of the EC image (`PATCHES`) | by itself: `tools/build_ec.py` puts every one into the image. This makes a new EC version: raise the number in `loader/build_ecflash.py` and `loader/acpifix.c`, and update the hash in the tests and in section 5.10 |
-| `*.asl` | a new ACPI table | `loader/build.sh` compiles every one to `AML_<file name>`; `loader/acpifix.c` must include the header and add the table |
-| `loader.h` | C code that runs at boot | `loader/acpifix.c` must include and call it |
+| `*.asl` | a new ACPI table | `loader/build.sh` compiles every one to `AML_<file name>` in `<file name>.h`; the `loader.h` of the fix must include that header and add the table |
+| `loader.h` | C code that runs at boot. All loader code that belongs to one fix goes here, not into `acpifix.c` | `loader/acpifix.c` must include and call it |
 
 ---
 

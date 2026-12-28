@@ -1,11 +1,13 @@
 // Standby hook. The stock UPEP _DSM calls EC0.UPHK (n) on every Modern Standby
 // notification, but no stock table defines it.
 // n: 3/4 screen off/on, 5/6 low power entry/exit, 7/8 standby entry/exit. 0 is only a query.
-// It only tells the modified EC that the OS is in standby. All fan logic is in the EC.
+// It tells the modified EC that the OS is in standby. All fan logic is in the EC. It also calls UPLE, the table of
+// patches/09-sleep-lights, if that is loaded: only one table can define UPHK.
 // EC RAM 0xB0-0xB8 is not referenced by the stock EC code or DSDT.
-DefinitionBlock ("", "SSDT", 2, "AS01", "UPHK", 0x00000002)
+DefinitionBlock ("", "SSDT", 2, "AS01", "UPHK", 0x00000003)
 {
     External (\_SB.PCI0.SBRG.EC0, DeviceObj)
+    External (\_SB.PCI0.SBRG.EC0.UPLE, MethodObj)
     Scope (\_SB.PCI0.SBRG.EC0)
     {
         OperationRegion (UPHR, EmbeddedControl, Zero, 0xFF)
@@ -37,6 +39,12 @@ DefinitionBlock ("", "SSDT", 2, "AS01", "UPHK", 0x00000002)
                 Local5 = ((Timer - UPTM) / 0x00989680)
                 If ((Local5 > 0xFF)) { Local5 = 0xFF }
                 UPSC = Local5
+            }
+            // Last, so that the lights can never keep the fan flag from being set
+            If (CondRefOf (UPLE))
+            {
+                If (((Arg0 == 0x05) || (Arg0 == 0x07))) { UPLE (One) }
+                If (((Arg0 == 0x04) || (Arg0 == 0x08))) { UPLE (Zero) }
             }
             Return (Zero)
         }

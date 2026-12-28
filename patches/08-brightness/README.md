@@ -4,7 +4,7 @@ The rules, the labels [V] [I] [U] and the list of sections are in [AGENTS.md](..
 
 **Fault.** `ATIF` function `10h` tells the AMD driver to keep the backlight between 38 and 218 of 255.
 
-**Patch** ([acpi.py](acpi.py), groups `backlight` and `backlight-linux`). SSDT `CDFAAIG2` `0x1AC9`, 56 bytes: the debug print `M460 ("... Min Input Signal Level ...")` in `AF16` becomes `ATIB = Buffer (0x100) {...}` with our own table and 16 `Noop`. The loader uses `backlight` for Windows and `backlight-linux` for any other system. The values are `BACKLIGHT_WINDOWS` and `BACKLIGHT_LINUX` in `acpi.py`. Offsets count within each table of the ROM.
+**Patch** ([acpi.py](acpi.py), groups `backlight` and `backlight-linux`). SSDT `CDFAAIG2` `0x1AC9`, 56 bytes: the debug print `M460 ("... Min Input Signal Level ...")` in `AF16` becomes `ATIB = Buffer (0x100) {...}` with our own table and 16 `Noop`. The loader uses `backlight` for Windows and `backlight-linux` for any other system ([loader.h](loader.h)). The values are `BACKLIGHT_WINDOWS` and `BACKLIGHT_LINUX` in `acpi.py`. Offsets count within each table of the ROM.
 
 **State.** This version has been tried on the real machine (user report, 2026-12-28). Which systems, and how each level looks, was not recorded.
 

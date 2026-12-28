@@ -44,6 +44,7 @@ Made for BIOS `20240606` and EC `0.1B.1`. Tested on one 32 GB machine.
 | [06](patches/06-linux-heartbeat/README.md) | Linux suddenly restarts by itself | Linux | Loader | No restart seen so far |
 | [07](patches/07-linux-wake-hang/README.md) | Linux wakes to a black screen | Linux | Loader | Works |
 | [08](patches/08-brightness/README.md) | The lowest and highest brightness look almost the same | Windows, Linux | Loader | Tried on our machine |
+| [09](patches/09-sleep-lights/README.md) | The lights around the sticks stay on in sleep | Windows | Loader + modded EC | Not tried yet |
 
 > **The fixes apply to every operating system installed on the machine, Windows and Linux alike**, as long as you open it through the loader.
 
@@ -96,7 +97,7 @@ You use this at your own risk.
 1. Turn the machine on and hold **Esc** or **Del** to enter the BIOS.
 2. Open `Security` and set an `Administrator Password`. Leave `User Password` empty.
 3. Open `Security` > `Secure Boot` and set `Secure Boot` to `Disabled`.
-4. Open `Advanced` > `AMD PBS` and set `S3/Modern Standby Support` to `Modern Standby Enable`, then `Modern Standby Type` to `Modern Standby + S0i2 + S0i3`. Fixes 03 and 04 need Modern Standby.
+4. Open `Advanced` > `AMD PBS` and set `S3/Modern Standby Support` to `Modern Standby Enable`, then `Modern Standby Type` to `Modern Standby + S0i2 + S0i3`. Fixes 03, 04 and 09 need Modern Standby.
 5. Save and exit.
 
 <a id="build"></a>
@@ -146,7 +147,7 @@ To update, build again and run the **same** installer again.
 ### Step 4: Flash the modded EC
 
 > [!CAUTION]
-> **If this fails, the machine may never turn on again, and we know of no way to repair it.** You can skip this step: you only lose fixes 04 and 05.
+> **If this fails, the machine may never turn on again, and we know of no way to repair it.** You can skip this step: you only lose fixes 04, 05 and 09.
 
 **On Windows, check [DAM](#dam) first.** If it is disabled, tasks can keep running in sleep with the fan off, which heats up the machine and may damage the hardware.
 

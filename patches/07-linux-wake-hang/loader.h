@@ -1,4 +1,6 @@
 // Part of loader/acpifix.c, included there.
+#include "gp18.h"
+
 // Linux hangs when it wakes unless this port stays on (gp18.asl). Windows wakes without it, so it never gets the
 // table, also not when another system was tried first. Returns 1 when the fix is missing.
 #ifndef PORT  // a test build can name another device

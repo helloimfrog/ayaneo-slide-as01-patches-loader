@@ -1,6 +1,6 @@
 // Frog's OS Loader for AS01: patch the live ACPI tables in RAM, then start the chosen system.
 // Writes no file or flash. UEFI variables: files refused by Secure Boot, files that the user allowed and their boot
-// entries (Tools, D), OsIndications (Tools, E), and the system that the user picked last. EC writes: only the standby flag (EC RAM B0h).
+// entries (Tools, D), OsIndications (Tools, E), and the system that the user picked last. EC writes: only the standby flag (EC RAM B0h) and the LED flag (XDATA 9187h).
 // The menu items "Flash ... EC" start the vendor flash tool; this program never flashes by itself.
 // Under Secure Boot every file goes through LoadImage, so the firmware checks its signature.
 typedef unsigned char u8;
@@ -222,8 +222,6 @@ int main(int argc, char **argv) {
 }
 #else
 
-#include "uphk.h"
-#include "gp18.h"
 #include "font.h"
 typedef struct { const u16 *path; u32 size, crc; } KitFile;
 #include "ecflash.h"
@@ -499,6 +497,8 @@ static void list_tables(void) {
     print("\n");
 }
 
+#include "../patches/03-power-button/loader.h"
+
 static const char *patch_live(int group) {
     const u8 *xsdt = find_xsdt(), *fadt = 0;
     u8 *target = 0;
@@ -518,10 +518,8 @@ static const char *patch_live(int group) {
         targets = target != 0;
     }
     if (targets != 1) return "table not found";
-    // The button fix would double every press in S3 mode (fixed power button).
-    if (same(GROUPS[group].name, "button", 6) && (get(fadt + 112, 4) & 0x200010) != 0x200010)
-        return "Modern Standby is off";
-    return patch_table(target, group) ? 0 : "table does not match";
+    const char *error = button_error(group, fadt);
+    return error ? error : patch_table(target, group) ? 0 : "table does not match";
 }
 
 static int in_dsdt(const char *name) {
@@ -557,16 +555,19 @@ static u8 in8(u16 port) { u8 v; __asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(p
 static void out8(u16 port, u8 v) { __asm__ volatile("outb %0, %1" : : "a"(v), "Nd"(port)); }
 #endif
 
-// XDATA 91C8 (host D1C8), read only: A5h means that software keeps the fan in manual mode.
-// Same port sequence as the ayaneo-platform Linux driver. Used only before flashing the EC.
-static int fan_override(void) {
-    static const u8 SETUP[] = {0x2e, 0x11, 0x2f, 0xD1, 0x2e, 0x10, 0x2f, 0xC8, 0x2e, 0x12, 0x2f};
+// XDATA 91xx (host D1xx) of the EC. Same port sequence as the ayaneo-platform Linux driver. AGENTS.md rule 9 lists the
+// bytes that may be written.
+static int ec_xdata(u8 low, int value) {  // value < 0: read
+    const u8 setup[] = {0x2e, 0x11, 0x2f, 0xD1, 0x2e, 0x10, 0x2f, low, 0x2e, 0x12, 0x2f};
     __asm__ volatile("cli");
-    for (int i = 0; i < COUNT(SETUP); i++) out8(i & 1 ? 0x4f : 0x4e, SETUP[i]);
-    int value = in8(0x4f);
+    for (int i = 0; i < COUNT(setup); i++) out8(i & 1 ? 0x4f : 0x4e, setup[i]);
+    if (value < 0) value = in8(0x4f); else out8(0x4f, (u8)value);
     __asm__ volatile("sti");
     return value;
 }
+
+// 91C8, read only: A5h means that software keeps the fan in manual mode. Used only before flashing the EC.
+static int fan_override(void) { return ec_xdata(0xC8, -1); }
 
 static char lower(u16 c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c < 0x80 ? (char)c : '?'; }
 
@@ -1004,9 +1005,13 @@ static void remember(const Os *os) {
 }
 
 // ---- Start a system
+#include "../patches/02-touch-bluescreen/loader.h"
+#include "../patches/04-sleep-fan/loader.h"
+#include "../patches/07-linux-wake-hang/loader.h"
+#include "../patches/08-brightness/loader.h"
+#include "../patches/09-sleep-lights/loader.h"
+
 static void show_machine(void) {
-    static const char *const LABEL[] = {"flag ", ", screen off ", ", standby ", ", low power ",
-                                        ", wake ", ", at wake ", " C, flag at wake ", ", highest ", " C, asleep "};
     INFO(); print("Firmware: "); wide(sys->vendor); print(", Secure Boot "); print(secure_boot ? "ON\n" : "off\n");
     INFO(); print("Screen: "); number(W); print("x"); number(H); print(turn ? ", turned for the panel\n" : "\n");
     if (ec_state == EC_PROBING) {
@@ -1016,34 +1021,20 @@ static void show_machine(void) {
     if (ec_state == EC_UNKNOWN) { SKIP(); print("EC: no known AS01 EC answered\n"); return; }
     OK(); print("EC: 0.1B.1, "); print(ec_state == EC_MODDED ? "modified" : "original"); print(", chip ");
     number((u32)ec_read(0x6B)); print(" C, battery "); number((u32)ec_read(0x93)); print(ec_read(0x80) & 1 ? " %, charger in\n" : " %\n");
-    int v[9], sum = 0;  // written by patches/04-sleep-fan/uphk.asl
-    for (int i = 0; i < 9; i++) sum |= v[i] = ec_read((u8)(FLAG + i));
-    if (sum <= 0) return;
-    INFO(); print("Last standby: ");
-    for (int i = 0; i < 9; i++) { print(LABEL[i]); number((u32)v[i]); }
-    print(" s\n");
+    show_last_standby();
 }
-
-#include "../patches/07-linux-wake-hang/loader.h"
 
 // Once per power-on; returns the number of skipped fixes. If one system fails to load and the user then picks one of
 // the other kind, that one keeps the brightness curve of the first: usable, only less even.
 static int apply_patches(int windows) {
     static int done;
-    u64 key;
-    int skipped = 0;
     if (done++) { INFO(); print("ACPI: already patched\n"); return 0; }
     list_tables();
-    // The new table first: adding it may rebuild the XSDT, so patch what is listed afterwards.
-    if (ec_state == EC_MODDED) {
-        // A BIOS image with these fixes built in has this method in its DSDT (docs/4.9-loader.md). Never define it twice.
-        const char *error = in_dsdt("UPHK") ? "already in this BIOS" : add_table(AML_uphk, sizeof AML_uphk, &key);
-        if (error) { SKIP(); skipped++; } else OK();
-        print("SSDT UPHK: fan off in sleep, "); number(sizeof AML_uphk); print(" bytes"); if (error) { print(": "); print(error); } print("\n");
-    } else { INFO(); print("SSDT UPHK: fan off in sleep needs the modified EC, left out\n"); }
+    // The new tables first: adding one may rebuild the XSDT, so patch what is listed afterwards.
+    int skipped = add_sleep_lights();
+    skipped += add_sleep_hook();
     for (int g = COUNT(GROUPS); g-- > 0;) {
-        // The two drivers read the points of the brightness curve differently.
-        if (windows ? same(GROUPS[g].name, "backlight-linux", 16) : same(GROUPS[g].name, "backlight", 10)) continue;
+        if (wrong_backlight(g, windows)) continue;
         INFO(); print(GROUPS[g].signature); print(" fix \""); print(GROUPS[g].name); print("\"\n");
         const char *error = patch_live(g);
         if (error) { SKIP(); skipped++; print(error); } else { OK(); print("patched, new checksum"); }
@@ -1051,8 +1042,6 @@ static int apply_patches(int windows) {
     }
     return skipped;
 }
-
-#include "../patches/02-touch-bluescreen/loader.h"
 
 static const char *start(Handle self, Handle device, const u16 *path, const char *options) {
     static u16 wide_options[64];

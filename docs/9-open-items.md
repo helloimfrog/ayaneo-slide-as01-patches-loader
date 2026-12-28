@@ -3,6 +3,7 @@
 The rules, the labels [V] [I] [U] and the list of sections are in [AGENTS.md](../AGENTS.md).
 
 - Brightness: whether the current levels look right in Windows and on Linux, whether level 6 flickers, and how much light the panel gives at each level ([08-brightness](../patches/08-brightness/README.md)).
+- Stick lights in sleep: whether they go out and come back in Windows, with and without AYASpace, and what turns them off on Linux ([09-sleep-lights](../patches/09-sleep-lights/README.md)).
 - Linux: whether removing `acpi=strict` with group `heartbeat` stops the unexpected restarts ([06-linux-heartbeat](../patches/06-linux-heartbeat/README.md)).
 - 0x133: boot about 10 times through a loader with `touch_pin_off` and Goodix enabled; who writes `18043B00` to pin 32 ([02-touch-bluescreen](../patches/02-touch-bluescreen/README.md)).
 - The loader on the real machine: item `D` with the F7 menu, which install script put a loader on the internal drive and whether it ran correctly; what wakes the CPU during sleep (section 4.9).

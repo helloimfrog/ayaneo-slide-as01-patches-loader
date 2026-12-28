@@ -321,14 +321,25 @@ class ACPITests(unittest.TestCase):
             self.assertEqual(out, sha256(data).hexdigest(), size)
 
 
-def run_8051(code, pc, xdata):
-    """Run bank 0 code until its RET. Only the opcodes of the fan routines; anything else fails."""
+def run_8051(code, pc, xdata, chips=None):
+    """Run bank 0 code until its RET. Only the opcodes of the fan and LED routines; anything else fails.
+
+    chips: {I2C channel: {register: value}}, the two LED chips. They replace the I2C routine 1769h.
+    """
     a = b = c = dptr = steps = 0
+    r = [0] * 8
     stack = [None]
     while pc is not None:
         steps += 1
-        if steps > 500:
+        if steps > 20000:
             raise AssertionError("no RET")
+        if chips is not None and pc == 0x1769:  # R7 channel, R5 command: 88h write, 08h read
+            chip, register = chips[r[7]], xdata[0x07DC]
+            if r[5] == 0x88: chip[register] = xdata[0x9300]
+            elif r[5] == 0x08: xdata[0x9300] = chip.get(register, 0)
+            else: raise AssertionError(f"I2C command {r[5]:#x}")
+            pc = stack.pop()
+            continue
         op, x, y = code[pc], code[pc + 1], code[pc + 2]
         rel = x - 256 if x > 127 else x
         if op == 0x00: pc += 1
@@ -337,7 +348,17 @@ def run_8051(code, pc, xdata):
         elif op == 0xF0: xdata[dptr] = a; pc += 1
         elif op == 0xE4: a = 0; pc += 1
         elif op == 0x74: a = x; pc += 2
-        elif op == 0x7F: pc += 2  # MOV R7: not used by this code
+        elif 0x78 <= op <= 0x7F: r[op & 7] = x; pc += 2
+        elif 0xE8 <= op <= 0xEF: a = r[op & 7]; pc += 1
+        elif 0xF8 <= op <= 0xFF: r[op & 7] = a; pc += 1
+        elif 0xA8 <= op <= 0xAF and x == 0xF0: r[op & 7] = b; pc += 2
+        elif 0xB8 <= op <= 0xBF: c = int(r[op & 7] < x); pc += 3 + ((y ^ 128) - 128) * (r[op & 7] != x)
+        elif op == 0xA3: dptr = (dptr + 1) & 0xFFFF; pc += 1
+        elif op == 0xF5 and x == 0x82: dptr = dptr & 0xFF00 | a; pc += 2
+        elif op == 0xF5 and x == 0x83: dptr = dptr & 0xFF | a << 8; pc += 2
+        elif op == 0xE5 and x == 0xF0: a = b; pc += 2
+        elif op == 0x84: a, b = divmod(a, b); c = 0; pc += 1
+        elif op == 0x34: c, a = divmod(a + x + c, 256); pc += 2
         elif op == 0x64: a ^= x; pc += 2
         elif op == 0x24: c, a = divmod(a + x, 256); pc += 2
         elif op == 0x94: value = a - x - c; c = int(value < 0); a = value & 255; pc += 2
@@ -365,20 +386,20 @@ def run_8051(code, pc, xdata):
 
 @needs_acpica
 class StandbyHookTests(unittest.TestCase):
-    """uphk.asl and gp18.asl in acpiexec."""
+    """The new ACPI tables, patches/*/*.asl, in acpiexec."""
     EC = "\\_SB.PCI0.SBRG.EC0."
 
     # Linux s2idle.c: functions 2-5 of the AMD UUID are masked out on this DSDT, so only the
     # Microsoft UUID is used. The second order is for a kernel that calls both.
     LINUX = (([3, 7, 5], [6, 8, 4]), ([5, 7, 3, 3, 7, 5], [4, 6, 8, 4, 8, 6]))
 
-    def calls(self, commands):
-        """Run commands on DSDT + standby table; return the output."""
+    def calls(self, commands, options=(), edit=str):
+        """Run commands on DSDT + standby table, changed by edit; return the output."""
         dsdt = ('DefinitionBlock ("", "DSDT", 2, "T", "T", 1) { Scope (\\_SB) { Device (PCI0) { Name (_ADR, 1)'
                 ' Device (GP18) { Name (_ADR, 0x00080002) } Device (SBRG) { Name (_ADR, 1)'
                 ' Device (EC0) { Name (_HID, EisaId ("PNP0C09")) } } } } }')
         out = acpiexec([c if c[0] == "\\" else self.EC + c for c in commands], dsdt,
-                       *(file.read_text() for file in sorted(stock.ROOT.glob("patches/*/*.asl"))))
+                       *(edit(file.read_text()) for file in sorted(stock.ROOT.glob("patches/*/*.asl"))), options=options)
         self.assertNotIn("Exception", out.split("evaluate", 1)[-1])
         return out
 
@@ -402,6 +423,90 @@ class StandbyHookTests(unittest.TestCase):
     def test_flag_is_set_on_standby_entry_without_low_power(self):
         self.assertEqual(self.flags(["UPHK 3", "?", "UPHK 7", "?", "UPHK 5", "UPHK 6", "?", "UPHK 8", "?"]), [0, 0x5A, 0x5A, 0])
         self.assertEqual(self.flags(["UPHK 5", "UPHK 6", "UPHK 5", "?", "UPHK 4", "?"]), [0x5A, 0])
+
+    def test_fan_flag_does_not_need_the_lights_table(self):
+        fan_only = lambda text: text if '"UPLE", 0x' not in text else 'DefinitionBlock ("", "SSDT", 2, "T", "NONE", 1) {}'
+        out = self.calls(["UPHK 7", "UPFL", "UPHK 8", "UPFL"], edit=fan_only)
+        self.assertEqual([int(v, 16) for v in re.findall(r"UPFL.*?\[Integer\] = ([0-9A-F]+)", out, re.S)], [0x5A, 0])
+        self.assertNotIn("failed", out)
+
+    # patches/09-sleep-lights: the port writes of uple.asl go through the vendor's LED task into a model of the two LED chips.
+    ORDERS = (([3, 7, 5, 6, 5], [8, 4]), ([5, 6, 5], [6, 4]), ([7], [8]), *LINUX)
+    POWER = {"battery 80": (0, 80), "battery 10": (0, 10), "charging": (0x10, 50), "full": (0x10, 100)}
+    COLOURS = range(3, 0x0F)
+
+    def light_writes(self, numbers, held=None):
+        """For each UPHK n: the [(XDATA address, value)] that the EC gets. held: what it answers when software has the lights."""
+        def edit(text):
+            if held:
+                known = " ".join(f"If ((Arg0 == {low})) {{ Return ({value}) }}" for low, value in held.items())
+                text, count = re.subn(r"UPAD \(Arg0\)\s+Return \(UPDT\)", f"UPAD (Arg0) {known} Return (Zero)", text)
+                self.assertLessEqual(count, 1)
+            return text
+        out = self.calls([f"UPHK {n}" for n in numbers], ("-di", "-x", "0x1800"), edit)
+        parts = re.split(r"Evaluating \\_SB\.PCI0\.SBRG\.EC0\.UPHK", out)[1:]
+        self.assertEqual(len(parts), len(numbers))
+        result = []
+        for part in parts:
+            got, index, select, address = [], 0, 0, {}
+            for port, value in re.findall(r"\[WRITE\] Region \[SystemIO.*? at 0*(4[EF])\n(?:.*\n)*?.*Value Written 0*([0-9A-F]+),", part):
+                value = int(value, 16)
+                if port == "4E": index = value
+                elif index == 0x2E: select = value
+                elif select in (0x10, 0x11): address[select] = value
+                else:
+                    self.assertEqual((index, select, address[0x11]), (0x2F, 0x12, 0xD1))
+                    got.append((0x9100 | address[0x10], value))
+            result.append(got)
+        return result
+
+    def lights(self, xdata, chips, writes=(), power=None):
+        """The host writes, then the LED task runs a few times. Returns registers 02h-15h of both chips."""
+        xdata.update(writes)
+        if power:
+            xdata.update(zip((0x1609, 0x050F), self.POWER[power]))
+        for _ in range(3):
+            run_8051(self.ec, 0xB018, xdata, chips)
+        return [[chips[c].get(i, 0) for i in range(2, 0x16)] for c in (2, 5)]
+
+    def new_lights(self, mode=0):
+        self.ec = (stock.ROOT / "vendor/ec/ITE_Eii_00_AS01_A_V02001B.T6.bin").read_bytes()
+        buffers = {a: (a * 37 + 11) % 251 for a in (*range(0x9170, 0x9186), *range(0x91B0, 0x91C6))}  # left by some software
+        return {0x9187: mode, 0x9166: 0, 0x9186: 0, 0x91A6: 0, 0x91C6: 0, 0x00B0: 1, 0x00D0: 0x80, **buffers}, {2: {}, 5: {}}
+
+    def test_only_the_light_bytes_are_written(self):
+        allowed = {0x9187, *range(0x9172, 0x9187), *range(0x91B2, 0x91C7)}  # AGENTS.md rule 9. Never 91C8h, the fan flag
+        for held in (None, {0x87: 0xA5, 0x72: 0xB1, 0xB2: 0x85}):
+            for enter, leave in self.ORDERS:
+                writes = self.light_writes(enter + leave, held)
+                self.assertLessEqual({a for w in writes for a, _ in w}, allowed)
+                # once in, once out: a second pass would save the dark state as the one to go back to
+                self.assertEqual([sum(map(bool, w)) for w in (writes[:len(enter)], writes[len(enter):])], [1, 1], (enter, leave))
+
+    def test_lights_of_the_ec_go_out_and_come_back(self):
+        enter, leave = (dict(w) for w in self.light_writes([7, 8]))
+        for before in self.POWER:
+            for after in self.POWER:
+                with self.subTest(before=before, after=after):
+                    (awake, awake_chips), (x, chips) = self.new_lights(), self.new_lights()
+                    for start in ("full", before):  # the EC sets some registers only in some of its states
+                        self.lights(awake, awake_chips, power=start)
+                        lit = self.lights(x, chips, power=start)
+                    self.assertTrue(all(any(c[i - 2] for i in self.COLOURS) for c in lit))
+                    for power in (before, after):
+                        dark = self.lights(x, chips, enter if power == before else (), power)
+                        self.assertFalse(any(c[i - 2] for c in dark for i in self.COLOURS))
+                    self.assertEqual(self.lights(x, chips, leave), self.lights(awake, awake_chips, power=after))
+
+    def test_lights_of_software_go_out_and_come_back(self):
+        x, chips = self.new_lights(0xA5)
+        lit = self.lights(x, chips, {0x9172: 0xB1, 0x91B2: 0x85, 0x9186: 1, 0x91C6: 1})
+        enter, leave = (dict(w) for w in self.light_writes([7, 8], {0x87: 0xA5, 0x72: 0xB1, 0xB2: 0x85}))
+        dark = self.lights(x, chips, enter)
+        self.assertEqual([c[0] for c in dark], [0x31, 0x31])
+        self.assertEqual([c[1:] for c in dark], [c[1:] for c in lit])
+        self.assertEqual(self.lights(x, chips, leave), lit)
+        self.assertEqual(x[0x9187], 0xA5)
 
     def test_wake_report(self):
         out = self.calls(["UPHK 3", "UPHK 7", "UPHK 8", "UPX2", "UPSC"])

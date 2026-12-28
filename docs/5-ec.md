@@ -151,9 +151,9 @@ Function 0xB018. When XDATA `0x9187 == 0xA5` (host 0xD187 **[I]**), the EC leave
 | 0x9190–0x91A5 | 0x91A6 | 0xB580 | reads from the LED chip into XDATA | no |
 | 0x91B0–0x91C5 | 0x91C6 | 0xB5B2 | writes to the LED chip | left LEDs |
 
-Each time a write group is triggered, the EC sends all 22 bytes, including bytes the host has not set (0 after an EC reset).
+Each time a write group is triggered, the EC sends registers `02h–15h`, including bytes the host has not set (0 after an EC reset) **[V]**.
 
-In automatic mode, the LEDs follow AC power and the battery level (thresholds 16 % and 97 %).
+In automatic mode, the LEDs follow AC power and the battery level (thresholds 16 % and 97 %). They go out only when `0x00B0` ≠ 1, which does not happen in Modern Standby; [09-sleep-lights](../patches/09-sleep-lights/README.md) turns them off there.
 
 ## 5.8 The EC writes its own flash
 

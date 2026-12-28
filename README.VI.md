@@ -44,6 +44,7 @@ Dành cho BIOS `20240606` và EC `0.1B.1`. Đã thử trên một máy bản 32 
 | [06](patches/06-linux-heartbeat/README.md) | Linux tự khởi động lại bất chợt | Linux | Loader | Đến nay chưa thấy bị lại |
 | [07](patches/07-linux-wake-hang/README.md) | Linux thức dậy với màn hình đen | Linux | Loader | Đã hoạt động |
 | [08](patches/08-brightness/README.md) | Độ sáng thấp nhất và cao nhất trông gần như nhau | Windows, Linux | Loader | Đã thử trên máy của chúng tôi |
+| [09](patches/09-sleep-lights/README.md) | Đèn quanh cần analog vẫn sáng khi máy ngủ | Windows | Loader + Modded EC | Chưa thử |
 
 > **Các sửa chữa này áp dụng cho tất cả hệ điều hành đang cài trong máy, cả Windows lẫn Linux**, miễn là bạn mở chúng qua loader.
 
@@ -96,7 +97,7 @@ Bạn tự chịu rủi ro khi sử dụng.
 1. Bật máy và giữ **Esc** hoặc **Del** để vào BIOS.
 2. Mở `Security` và đặt `Administrator Password`. Để trống `User Password`.
 3. Mở `Security` > `Secure Boot` và đổi `Secure Boot` thành `Disabled`.
-4. Mở `Advanced` > `AMD PBS` và đổi `S3/Modern Standby Support` thành `Modern Standby Enable`, rồi đổi `Modern Standby Type` thành `Modern Standby + S0i2 + S0i3`. Bản sửa 03 và 04 cần Modern Standby.
+4. Mở `Advanced` > `AMD PBS` và đổi `S3/Modern Standby Support` thành `Modern Standby Enable`, rồi đổi `Modern Standby Type` thành `Modern Standby + S0i2 + S0i3`. Bản sửa 03, 04 và 09 cần Modern Standby.
 5. Lưu và thoát.
 
 <a id="build"></a>
@@ -146,7 +147,7 @@ Khi cần cập nhật, build lại rồi chạy lại **đúng** trình cài đ
 ### Bước 4: Flash Modded EC
 
 > [!CAUTION]
-> **Nếu bước này thất bại, máy có thể không bao giờ bật lên được nữa, và chúng tôi chưa biết cách nào để cứu.** Bạn có thể bỏ qua bước này: chỉ mất bản sửa 04 và 05.
+> **Nếu bước này thất bại, máy có thể không bao giờ bật lên được nữa, và chúng tôi chưa biết cách nào để cứu.** Bạn có thể bỏ qua bước này: chỉ mất bản sửa 04, 05 và 09.
 
 **Trên Windows, hãy kiểm tra [DAM](#dam) trước.** Nếu DAM bị tắt, các tác vụ có thể vẫn chạy khi máy ngủ trong lúc quạt không quay, khiến máy nóng lên và có thể gây hại cho phần cứng.
 
