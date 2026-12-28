@@ -1000,7 +1000,7 @@ static void remember(const Os *os) {
         status = sys->runtime->set_variable(LAST, &FROG, 3, 42 + path_size(path + 42), path);
     } else status = 1;
     if (status) SKIP(); else OK();
-    print(status ? "This choice could not be saved for the next start\n" : "Saved: the menu selects this system next time\n");
+    print(status ? "This choice could not be saved for the next start\n" : "Saved: this system starts by itself next time\n");
 }
 
 // ---- Start a system
@@ -1277,12 +1277,13 @@ static const char *tool(Handle self, Handle device, int n) {
 }
 
 // ---- Menu
-static int menu(const char *message) {  // waits for the user, never starts anything by itself
+#define TIMEOUT 5  // seconds
+static int menu(const char *message, int *ticks) {  // ticks: 50 ms steps until the selected system starts by itself, -1: never
     static int at = -1;
     static const char *const EC_NAME[] = {"Frog's OS Loader For AS01 (Unknown EC)", "Frog's OS Loader For AS01 (Original EC)",
                                           "Frog's OS Loader For AS01 (Modded EC)", "Frog's OS Loader For AS01 (Checking EC...)"};
     const u32 line = CELL_H + 4, left = 48, footer = H - 2 * line - 12;
-    int rows = (int)((H - 40) / line) - 10, first = 0;  // rows for systems: the rest is title, tools and footer
+    int rows = (int)((H - 40) / line) - 10, first = 0, drawn = 0;  // rows for systems: the rest is title, tools and footer
     Key key;
     if (rows < 1) rows = 1;
     for (int redraw = 1;;) {
@@ -1314,12 +1315,23 @@ static int menu(const char *message) {  // waits for the user, never starts anyt
             if (message) text(left, footer, message, 0);
             text(left, H - CELL_H - 12, "Up/Down  Enter  Tab: tools  R: search all drives again", 0);
             redraw = 0;
+            if (*ticks >= 0) {
+                char wait[] = "Starts by itself in 0 s. Any key stops this.";
+                wait[20] = (char)('0' + (*ticks + 19) / 20);
+                text(left, footer, wait, 0);
+            }
             show(0, 0, W, H);
-            if (!gop) print(message ? message : "No graphics. Enter starts the system of last time, or the first one.\n");
+            if (!gop && !drawn++) print(message ? message : *ticks >= 0 ? "No graphics. The system of last time starts in 5 seconds. Any key stops this.\n"
+                                                                        : "No graphics. Enter starts the system of last time, or the first one.\n");
         }
+        if (!*ticks) return at;
         redraw = probe_step(50);
         pause_us(50000);
-        if (sys->in->read(sys->in, &key)) continue;
+        if (sys->in->read(sys->in, &key)) {
+            if (*ticks > 0 && --*ticks % 20 == 0) redraw = 1;
+            continue;
+        }
+        *ticks = -1;  // any key, before it is handled: only the system of last time can start by itself, never a tool
         redraw = 1;
         int c = lower(key.character), count = found_count + COUNT(TOOLS);
         if (c == '\r') return at;
@@ -1355,8 +1367,10 @@ u64 efi_main(Handle self, System *system) {
     sys->in->reset(sys->in, 0);
     pause_us(200000);
     while (!sys->in->read(sys->in, &key)) {}
+    int ticks = last_system() >= 0 ? TIMEOUT * 20 : -1;  // nothing saved, or its drive is missing: wait for the user
     for (int direct = chosen_in_bios();; direct = -1) {
-        int pick = direct >= 0 ? direct : menu(message);
+        int pick = direct >= 0 ? direct : menu(message, &ticks);
+        ticks = -1;  // once per power-on: a system that fails must not start again and again
         if (pick >= found_count) { message = tool(self, me->device, pick - found_count); continue; }
         const Os *os = &found[pick];
         log_open("Booting");
