@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import StringIO
+import lzma
 from pathlib import Path
 import re
 from shutil import which
@@ -11,7 +12,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import build_bios_acpi
 import build_ec_sleepfan
 import ec8051
 import patch_acpi
@@ -149,22 +149,28 @@ def changed(old, new):
     return [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
 
 
+# LZMA data of the DXE FV in the ROM (FFS 9E21FD93), and each table inside it: offset, size.
+DXE_FV = slice(0x10D25F0, 0x12523E4)
+DSDT = 0x4927CC, 34326
+TABLES = {"ac": DSDT, "touch": DSDT, "button": (0x50BF4C, 3477), "heartbeat": (0x487CBC, 5092),
+          "backlight": (0x559A3C, 10887), "backlight-linux": (0x559A3C, 10887)}
+
+
+def unpack(rom):
+    return lzma.LZMADecompressor(format=lzma.FORMAT_ALONE).decompress(rom[DXE_FV])
+
+
 class ACPITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.roms = {v: next((stock.ROOT / "bios" / v).glob("E.AS01_*")).read_bytes() for v in stock.VARIANTS}
-        cls.fv = build_bios_acpi.unpack(cls.roms["32G"])
-        cls.tables = {g: cls.table(cls.fv, g) for g in patch_acpi.GROUPS}
+        cls.fv = unpack(cls.roms["32G"])
+        cls.tables = {g: cls.fv[TABLES[g][0]:sum(TABLES[g])] for g in patch_acpi.GROUPS}
         if which("clang"):  # acpifix.c compiled for this machine
             cls.tmp = Path(cls.enterClassContext(TemporaryDirectory()))
             cls.program = cls.tmp / "t"
             (cls.tmp / "patches.h").write_text(patch_acpi.header())
             run(["clang", "-DHOST_TEST", f"-I{cls.tmp}", stock.TOOLS / "acpifix/acpifix.c", "-o", cls.program], check=True)
-
-    @staticmethod
-    def table(fv, group):
-        start, size = build_bios_acpi.TABLES[group.removesuffix("-linux")]
-        return fv[start:start + size]
 
     def test_only_expected_bytes_change(self):
         expected = {
@@ -185,8 +191,7 @@ class ACPITests(unittest.TestCase):
 
     def test_other_ram_variants_have_the_same_tables(self):
         for variant in ("16G", "64G"):
-            fv = self.roms[variant]
-            data = build_bios_acpi.lzma.LZMADecompressor().decompress(fv[build_bios_acpi.START:build_bios_acpi.END])
+            data = unpack(self.roms[variant])
             for group, table in self.tables.items():
                 self.assertEqual(data.count(table), 1, (variant, group))
 
@@ -269,23 +274,13 @@ class ACPITests(unittest.TestCase):
         for a, b in zip(level, level[1:10]):                    # and every step up to 90 % can be seen
             self.assertGreater(b / a, 1.25)
 
-    def test_signal_is_only_for_the_rom(self):
-        self.assertNotIn("signal", patch_acpi.header())
-        new = patch_acpi.apply(self.tables["ac"], "signal")
-        self.assertEqual((len(new), sum(new) % 256, new.count(b"UPHK"), new.count(b"ECWT")), (34326, 0, 1, 0))
-        self.assertTrue(set(changed(self.tables["ac"], new)) <= {9, *range(0x8244, 0x827D)})
-
     @needs_acpica
-    def test_patched_dsdt_sets_the_standby_flag(self):
-        """The whole patched DSDT in acpiexec: the flag after each call, and AC state with the EC bit clear."""
-        table = self.tables["ac"]
-        for group in ("ac", "touch", "signal"):
-            table = patch_acpi.apply(table, group)
-        ec, calls = "\\_SB.PCI0.SBRG.EC0.", (3, 7, 5, 6, 0, 3, 8, 5, 4, 7, 6, 4)
-        commands = [c for n in calls for c in (f"{ec}UPHK {n}", f"{ec}UPFL")]
-        out = acpiexec([*commands, f"{ec}ADP1._PSR", f"{ec}ADP1._STA", "\\_SB.ACAD._STA"], table)
-        flags = [int(v, 16) for v in re.findall(r"UPFL.*?\[Integer\] = ([0-9A-F]+)", out, re.S)]
-        self.assertEqual(flags, [0, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0, 0x5A, 0, 0x5A, 0x5A, 0], out[-3000:])
+    def test_patched_dsdt_shows_one_ac_adapter(self):
+        """The whole patched DSDT in acpiexec: ADP1 is there, ACAD is not."""
+        table = patch_acpi.apply(patch_acpi.apply(self.tables["ac"], "ac"), "touch")
+        adp1 = "\\_SB.PCI0.SBRG.EC0.ADP1."
+        out = acpiexec([adp1 + "_PSR", adp1 + "_STA", "\\_SB.ACAD._STA"], table)
+        self.assertRegex(out, r"ADP1\._STA failed with status AE_NOT_FOUND")  # no _STA: the device is present
         self.assertRegex(out, r"(?s)ACAD\._STA.*?\[Integer\] = 0+\b")
 
     @needs_clang
@@ -324,26 +319,6 @@ class ACPITests(unittest.TestCase):
             (self.tmp / "in").write_bytes(data)
             out = run([self.program, self.tmp / "in", "-", "sha"], capture_output=True, text=True, check=True).stdout
             self.assertEqual(out, sha256(data).hexdigest(), size)
-
-    def test_rom_builder(self):
-        rom = self.roms["32G"]
-        out, changes = build_bios_acpi.build(rom, ["ac"])
-        start, end = build_bios_acpi.START, build_bios_acpi.END
-        self.assertEqual((out[:start], out[end:]), (rom[:start], rom[end:]))
-        self.assertEqual(len(changes), 15)
-        everything, changes = build_bios_acpi.build(rom, list(patch_acpi.ROM_GROUPS))
-        self.assertEqual((everything[:start], everything[end:]), (rom[:start], rom[end:]))
-        dsdt, gpio = build_bios_acpi.TABLES["ac"][0], build_bios_acpi.TABLES["button"][0]
-        pmf, gfx = build_bios_acpi.TABLES["heartbeat"][0], build_bios_acpi.TABLES["backlight"][0]
-        allowed = {dsdt + 9, *(dsdt + i for i in (0x7DFF, *range(0x7FF5, 0x800D), 0x82C6, *range(0x84EE, 0x853A))),
-                   *range(dsdt + 0x75F9, dsdt + 0x76FF), *range(dsdt + 0x8244, dsdt + 0x827D), gpio + 9, gpio + 0x86D,
-                   pmf + 9, *range(pmf + 0x85E, pmf + 0x866), gfx + 9, *range(gfx + 0x1AC9, gfx + 0x1B01)}
-        self.assertTrue({at for at, _, _ in changes} <= allowed)
-        for variant in ("16G", "64G"):
-            with self.assertRaisesRegex(ValueError, "main FV"):
-                build_bios_acpi.build(self.roms[variant], ["ac"])
-        with self.assertRaisesRegex(ValueError, "as01-dump"):
-            build_bios_acpi.main(["x", "in.rom", "/tmp/out.rom"])
 
 
 def run_8051(code, pc, xdata):
@@ -442,7 +417,6 @@ class SleepFanTests(unittest.TestCase):
     def setUpClass(cls):
         cls.stock = (stock.ROOT / "ec/ITE_Eii_00_AS01_A_V02001B.T6.bin").read_bytes()
         cls.mod = build_ec_sleepfan.build(cls.stock)
-        cls.fifth = build_ec_sleepfan.build(cls.stock, build_ec_sleepfan.PATCHES_V5)
 
     def fans(self, code, t1, t2=0, flag=0, state=1, manual=0, acpi=0x80, pwm=0x33, speed=0):
         xdata = {0x046B: t1, 0x0470: t2, 0x04B0: flag, 0x00B0: state, 0x91C8: manual, 0x00D0: acpi, 0x04B9: speed,
@@ -533,36 +507,13 @@ class SleepFanTests(unittest.TestCase):
         self.assertEqual((old, new), ({0x00D0: 0x7F, 0x04B0: 0x5A}, {0x00D0: 0x7F, 0x04B0: 0}))
         self.assertEqual(self.fans(self.mod, 80, flag=new[0x04B0])[0x1804], 0xFF)
 
-    def test_fifth_image_is_reproduced(self):
-        self.assertEqual(sha256(self.fifth).hexdigest(), "4602c84cc67f1f9ae9f457a03c7c9916d4cdc4be7da74375bc5107a47e9230fa")
+    def test_image_in_use_is_reproduced(self):
+        self.assertEqual(sha256(self.mod).hexdigest(), "de17526efafd9d4ab6113d0cc7e30bfb44a68fba472ba9f181c643de1b1add5e")
 
     def test_refuses_other_input(self):
         for bad in (self.mod, self.stock[:-1], bytes(0x20000)):
             with self.assertRaises(ValueError):
                 build_ec_sleepfan.build(bad)
-
-
-class AFUScriptTests(unittest.TestCase):
-    def test_flash_script_checks_before_it_writes(self):
-        raw = (stock.ROOT / "tools/afu_flash.bat").read_bytes()
-        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
-        text = raw.decode("ascii").replace("\r", "")
-        self.assertEqual(set(re.findall(r"(?:goto |call :)(\w+)", text)), set(re.findall(r"^:(\w+)", text, re.M)))
-        for name in ("WANT", "ORIG"):
-            self.assertRegex(text, rf'set "{name}=(NONE|[0-9a-f]{{64}})"')
-            self.assertLess(text.index(f'"%{name}%"=="NONE"'), text.index("AFUWINx64.exe bios-mod.rom"))
-        runs = re.findall(r"^AFUWINx64\.exe (.*)$", text, re.M)
-        self.assertEqual(runs, ["bios-mod.rom /D", "bios-mod.rom /p", "%NEW% /O"])
-        self.assertLess(text.index('"%OK%"=="FLASH"'), text.index("bios-mod.rom /p"))
-        # The read-back may only ignore what the machine rewrites by itself.
-        skip = re.compile("|".join(re.findall(r'/c:"(\^0[^"]+)"', text)))
-        ignored = {page for page in range(0x2000) if skip.match(f"{page << 12:08X}")}
-        machine = (0xC1, 0x121), (0x525, 0x526), (0x537, 0x577), (0x19C0, 0x1A00)
-        self.assertEqual(ignored, {page for a, b in machine for page in range(a, b)})
-
-    def test_verify_script_never_writes(self):
-        text = (stock.ROOT / "tools/afu_verify.bat").read_text("ascii")
-        self.assertEqual(re.findall(r"^AFUWINx64\.exe (.*)$", text, re.M), ['"%ROM%" /D'])
 
 
 class LinuxSleepScriptTests(unittest.TestCase):

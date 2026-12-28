@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """Same-length AML fixes for the AS01 ACPI tables. Never writes to firmware.
 
-  patch_acpi.py IN.aml OUT.aml [ac|touch|button|heartbeat|backlight|backlight-linux ...]   patch one table file
-  patch_acpi.py --header                               print patches.h for tools/acpifix
+  patch_acpi.py --header     print patches.h for tools/acpifix
 
-This file is the only place the patch bytes live: the USB loader and the ROM
-builder both take them from GROUPS.
+This file is the only place the patch bytes live.
 """
-from pathlib import Path
 from struct import unpack_from
 import sys
 
@@ -99,33 +96,13 @@ GROUPS = {
     ]),
 }
 
-# Only for a ROM image (build_bios_acpi.py). The USB loader adds uphk.asl instead, so header() must not
-# export this group. EC0.SECC, ECMD and ECWT have no caller; they make room for the method that UPEP calls:
-#   Field (ECF2, ByteAcc, Lock, Preserve) { Offset (0xB0), UPFL, 8 }
-#   Method (UPHK, 1) { If ((Arg0 & 5) == 5) { UPFL = 0x5A }  If (Arg0 == 4 || Arg0 == 8) { UPFL = Zero } }
-# A ROM cannot tell the systems apart, so it gets the Windows backlight.
-ROM_GROUPS = {g: v for g, v in GROUPS.items() if g != "backlight-linux"} | {
-    "signal": (b"DSDT", None, [
-        (aml("08 'OKEC' 00 14 0C 'SECC' 01 70 68 'RCMD' 14 06 'ECMD' 09"
-             "14 24 'ECWT' 0A 70 5B 23 'ECMT' E8 03 60 A0 13 93 60 00 A0 08 'ECAV' 70 68 69 5B 27 'ECMT'"),
-         aml("08 'OKEC' 00 5B 81 0E 'ECF2' 11 00 40 58 'UPFL' 08"
-             "14 28 'UPHK' 01 A0 10 93 7B 68 0A 05 00 0A 05 70 0A 5A 'UPFL'"
-             "A0 10 91 93 68 0A 04 93 68 0A 08 70 00 'UPFL'"), 1),
-    ]),
-}
-
-
-def matches(table, group):
-    signature, table_id, _ = (GROUPS | ROM_GROUPS)[group]
-    return table[:4] == signature and table_id in (None, table[16:24])
-
-
 def apply(table, group):
     require(len(table) >= 36 and unpack_from("<I", table, 4)[0] == len(table), "bad table length")
     require(sum(table) % 256 == 0, "bad table checksum")
-    require(matches(table, group), f"wrong table for {group}")
+    signature, table_id, patches = GROUPS[group]
+    require(table[:4] == signature and table_id in (None, table[16:24]), f"wrong table for {group}")
     out = bytes(table)
-    for old, new, count in (GROUPS | ROM_GROUPS)[group][2]:
+    for old, new, count in patches:
         require(len(old) == len(new), "patch changes length")
         found = table.count(old)
         require(found == count, f"{group}: {found} matches, expected {count}"
@@ -153,23 +130,7 @@ def header():
     return "\n".join(lines + ["};"]) + "\n"
 
 
-def main(argv):
-    if argv[1:] == ["--header"]:
-        print(header(), end="")
-        return
-    require(len(argv) >= 3, __doc__)
-    table, target = Path(argv[1]).read_bytes(), Path(argv[2])
-    groups = argv[3:] or [g for g in GROUPS if g in ROM_GROUPS and matches(table, g)]
-    require(groups and set(groups) <= GROUPS.keys(), "no patch for this table")
-    for group in groups:
-        table = apply(table, group)
-    with target.open("xb") as f:
-        f.write(table)
-    print(f"{target}: {', '.join(groups)}")
-
-
 if __name__ == "__main__":
-    try:
-        main(sys.argv)
-    except (OSError, ValueError) as error:
-        sys.exit(f"ERROR: {error}")
+    if sys.argv[1:] != ["--header"]:
+        sys.exit(__doc__)
+    print(header(), end="")

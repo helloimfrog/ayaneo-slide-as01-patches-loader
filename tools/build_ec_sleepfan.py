@@ -43,36 +43,20 @@ HELPER = bytes.fromhex(
     f"901804 f0 e4 90{SPEED:04x} f0"    # put the speed back once
     "02a5d4"                            # vendor routine
 )
-# Version 5, no emergency. Kept so that the flash kits recognise an EC that still runs it.
-HELPER_V5 = bytes.fromhex(
-    "9000b0 e0 6401 6007"               # XDATA 00B0 == 1 (machine on): check the flag
-    f"e4 90{FLAG:04x} f0 8018"          # machine off: clear the flag, go to "awake"
-    f"90{FLAG:04x} e0 64{MAGIC:02x} 7010"  # no standby flag: go to "awake"
-    "901804 e0 6009"                    # standby, fan already off: return
-    f"90{SPEED:04x} f0 e4 901804 f0"    # keep the speed, fan off
-    "22"
-    f"90{SPEED:04x} e0 6009"            # awake, nothing kept: vendor routine
-    f"901804 f0 e4 90{SPEED:04x} f0"    # put the speed back once
-    "02a5d4"                            # vendor routine
-)
 RESET = bytes.fromhex(f"e4 90{FLAG:04x} f0 02fb7c")  # clear the flag, then the call that was replaced
 AT = 0xFCEE
 # (file offset = CODE address in bank 0, old bytes, new bytes, reason)
 BATTERY = (0xA019, bytes.fromhex("4002"), bytes.fromhex("0000"), "low battery: no JC to the PWM setup change")
 
 
-def patches(helper):
-    reset_at = AT + len(helper)
-    return [
-        (0xA2B4, bytes.fromhex("02a5d4"), bytes.fromhex(f"02{AT:04x}"), "fan task: LJMP main fan -> LJMP helper"),
-        (AT, b"\xff" * len(helper), helper, "helper in unused bank 0 space"),
-        (reset_at, b"\xff" * len(RESET), RESET, "clear the standby flag"),
-        (0xC464, bytes.fromhex("12fb7c"), bytes.fromhex(f"12{reset_at:04x}"), "end of ACPI mode: also clear the standby flag"),
-        BATTERY,
-    ]
-
-
-PATCHES, PATCHES_V5 = patches(HELPER), patches(HELPER_V5)
+RESET_AT = AT + len(HELPER)
+PATCHES = [
+    (0xA2B4, bytes.fromhex("02a5d4"), bytes.fromhex(f"02{AT:04x}"), "fan task: LJMP main fan -> LJMP helper"),
+    (AT, b"\xff" * len(HELPER), HELPER, "helper in unused bank 0 space"),
+    (RESET_AT, b"\xff" * len(RESET), RESET, "clear the standby flag"),
+    (0xC464, bytes.fromhex("12fb7c"), bytes.fromhex(f"12{RESET_AT:04x}"), "end of ACPI mode: also clear the standby flag"),
+    BATTERY,
+]
 
 
 def build(image, patches=PATCHES):

@@ -127,8 +127,8 @@ static void ec_write(u8 offset, u8 value) {  // ACPI EC write command 81h
     if (ec_wait(2, 0)) out8(0x62, value);
 }
 
-// Which EC is running? Both images report version 0.1B.1. With the standby flag set, versions 5 and 6 of
-// the modified EC keep the fan speed in EC RAM B9h, which the vendor EC never touches. The fan stops for
+// Which EC is running? Both images report version 0.1B.1. With the standby flag set, the modified EC
+// keeps the fan speed in EC RAM B9h, which the vendor EC never touches. The fan stops for
 // a second or two. Set PROBE_MS well above the period of the EC fan task (about one second).
 #define FLAG 0xB0
 #define KEPT 0xB9
@@ -1055,7 +1055,7 @@ static int apply_patches(int windows) {
     list_tables();
     // The new table first: adding it may rebuild the XSDT, so patch what is listed afterwards.
     if (ec_state == EC_MODDED) {
-        // A patched BIOS (build_bios_acpi.py, "signal") has this method in its DSDT. Never define it twice.
+        // A BIOS image with these fixes built in has this method in its DSDT (AGENTS.md 4.9). Never define it twice.
         const char *error = in_dsdt("UPHK") ? "already in this BIOS" : add_table(AML_uphk, sizeof AML_uphk, &key);
         if (error) { SKIP(); skipped++; } else OK();
         print("SSDT UPHK: fan off in sleep, "); number(sizeof AML_uphk); print(" bytes"); if (error) { print(": "); print(error); } print("\n");
@@ -1157,7 +1157,7 @@ static const char *flash(Handle self, Handle device, int kit) {
     show_machine();  // also ends the EC probe
     const char *error = flash_ready(device, kit);
     if (!error) {
-        OK(); print("All six files of the flash kit are intact\n");
+        OK(); print("All files of the flash kit are intact\n");
         keep_refused = 0;  // the shell runs anything, so never offer to allow it
         u64 status = load(self, device, KIT_FILES[kit][0].path, &image);
         keep_refused = 1;
