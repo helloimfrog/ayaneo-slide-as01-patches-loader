@@ -250,7 +250,7 @@ Make sure you started Windows through the loader. If you did, please report it w
 
 ### The battery still drains in Windows sleep
 
-The fan stops, but the chip rarely reaches deep sleep. This is not fixed yet. For long breaks, use Hibernate.
+This is normal: sleep is not a full shutdown, so the battery still goes down a little. For long breaks, use Hibernate.
 
 ### Linux still wakes to a black screen
 

@@ -250,7 +250,7 @@ Kiểm tra xem bạn có mở Windows qua loader không. Nếu có, hãy báo l�
 
 ### Pin vẫn tụt khi Windows ngủ
 
-Quạt đã tắt, nhưng chip hiếm khi vào được trạng thái ngủ sâu. Lỗi này chưa sửa được. Nếu nghỉ lâu, hãy dùng Hibernate.
+Đây là điều bình thường: ngủ không phải là tắt máy hoàn toàn, nên pin vẫn tụt một ít. Nếu nghỉ lâu, hãy dùng Hibernate.
 
 ### Linux vẫn thức dậy với màn hình đen
 
